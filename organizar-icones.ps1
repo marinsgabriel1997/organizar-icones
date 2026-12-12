@@ -1,11 +1,11 @@
 ﻿<#
-Organizar ícones: separa os ícones da área de trabalho em seções, com os títulos desenhados no papel de parede.
+Organizador de Ícones: separa os ícones da área de trabalho em seções, com os títulos desenhados no papel de parede.
 
   Clique com o botão direito neste arquivo -> "Executar com o PowerShell" para abrir o programa.
-  Na primeira vez ele cria na área de trabalho o atalho "Organizar ícones".
+  Na primeira vez ele cria na área de trabalho o atalho "Organizador de Ícones".
 
   organizar-icones.ps1             abre a janela do programa
-  organizar-icones.ps1 -Arrumar    só arruma, sem abrir janela (atalho "Arrumar área de trabalho")
+  organizar-icones.ps1 -Arrumar    só arruma, sem abrir janela
   organizar-icones.ps1 -Esperar    arruma depois que a área de trabalho carregar (usado ao iniciar o Windows)
   organizar-icones.ps1 -Vigiar     fica de olho na área de trabalho e arruma cada ícone novo na hora
 
@@ -269,8 +269,8 @@ public static class Programa
 
     public static string Script;   // caminho do organizar-icones.ps1 (para os atalhos)
     static string PowerShellExe { get { return Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"); } }
-    static string AtalhoInicio { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup), "Organizar icones da area de trabalho.lnk"); } }
-    static string AtalhoVigia { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup), "Organizar icones - arrumar icones novos.lnk"); } }
+    static string AtalhoInicio { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup), "Organizador de Icones.lnk"); } }
+    static string AtalhoVigia { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup), "Organizador de Icones - arrumar icones novos.lnk"); } }
     static string Desktop { get { return Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory); } }
 
     [DllImport("kernel32.dll")] static extern IntPtr GetConsoleWindow();
@@ -311,15 +311,25 @@ public static class Programa
 
         Perfis.Migrar(pasta);
 
-        string atalhoPrograma = Path.Combine(Desktop, "Organizar ícones.lnk");
+        string atalhoPrograma = Path.Combine(Desktop, "Organizador de Ícones.lnk");
         if (Script != null && !File.Exists(atalhoPrograma))
-            CriarAtalho(atalhoPrograma, "", "Abre o Organizar ícones", Path.Combine(Environment.SystemDirectory, "imageres.dll") + ",174");
-        // atalhos de versões anteriores: "Mostrar grade" saiu; "Arrumar" agora precisa do -Arrumar
-        string antigo = Path.Combine(Desktop, "Mostrar grade.lnk");
-        if (File.Exists(antigo)) File.Delete(antigo);
-        string arrumar = Path.Combine(Desktop, "Arrumar área de trabalho.lnk");
-        if (Script != null && File.Exists(arrumar))
-            CriarAtalho(arrumar, "-Arrumar", "Organiza os ícones da área de trabalho em seções agora", Path.Combine(Environment.SystemDirectory, "shell32.dll") + ",34");
+            CriarAtalho(atalhoPrograma, "", "Abre o Organizador de Ícones", Path.Combine(Environment.SystemDirectory, "imageres.dll") + ",174");
+        // atalhos de versões anteriores: só fica o atalho que abre o programa
+        foreach (var antigo in new[] { "Mostrar grade.lnk", "Arrumar área de trabalho.lnk", "Organizar ícones.lnk" })
+        {
+            string a = Path.Combine(Desktop, antigo);
+            if (File.Exists(a)) File.Delete(a);
+        }
+        // atalhos da pasta Inicializar com o nome antigo: recria com o nome novo
+        string inicializar = Environment.GetFolderPath(Environment.SpecialFolder.Startup);
+        string inicioAntigo = Path.Combine(inicializar, "Organizar icones da area de trabalho.lnk");
+        if (File.Exists(inicioAntigo)) { File.Delete(inicioAntigo); if (Script != null) LigarInicio(true); }
+        string vigiaAntiga = Path.Combine(inicializar, "Organizar icones - arrumar icones novos.lnk");
+        if (File.Exists(vigiaAntiga) && Script != null)
+        {
+            File.Delete(vigiaAntiga);
+            CriarAtalho(AtalhoVigia, "-Vigiar", "Arruma na hora cada ícone novo da área de trabalho", Path.Combine(Environment.SystemDirectory, "imageres.dll") + ",174");
+        }
     }
 
     public static string ArrumarAgora(string pasta)
@@ -704,7 +714,7 @@ public static class Secoes
 
     const string CabecalhoConfig =
 @"# SEÇÕES DA ÁREA DE TRABALHO
-# Este arquivo é gravado pelo Organizar ícones (botão ""Editar seções""), mas também pode ser editado à mão.
+# Este arquivo é gravado pelo Organizador de Ícones (botão ""Editar seções""), mas também pode ser editado à mão.
 #
 #   [Nome da seção]   o título que aparece na tela
 #   largura = 5       quantos ícones lado a lado
@@ -825,7 +835,7 @@ public static class Secoes
             Programa.LiberarPidls(icones);
             GerarPapel(secoes, pasta, papelBase, sx, sy, trab, colunas, linhas);
             Programa.Log("Grade numerada no papel de parede: " + colunas + " colunas x " + linhas + " linhas. "
-                + "Para voltar ao normal, clique em \"Arrumar área de trabalho\".");
+                + "Para voltar ao normal, clique em \"Arrumar agora\".");
             try { System.Diagnostics.Process.Start("notepad.exe", "\"" + lista + "\""); } catch { }
             return 0;
         }
@@ -1492,14 +1502,14 @@ public class JanelaPrincipal : Form
     public JanelaPrincipal(string pastaDoProjeto)
     {
         pasta = pastaDoProjeto;
-        Text = "Organizar ícones";
+        Text = "Organizador de Ícones";
         FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = Tema.Fundo;
         ClientSize = new Size(Tema.S(560), Tema.S(782));
         try { Icon = Icon.ExtractAssociatedIcon(Path.Combine(Environment.SystemDirectory, "imageres.dll")); } catch { }
 
-        var titulo = new Label { Text = "Organizar ícones", Font = Tema.Fonte(28, true), ForeColor = Tema.Texto, AutoSize = true, Location = new Point(Tema.S(28), Tema.S(24)), BackColor = Color.Transparent };
+        var titulo = new Label { Text = "Organizador de Ícones", Font = Tema.Fonte(28, true), ForeColor = Tema.Texto, AutoSize = true, Location = new Point(Tema.S(28), Tema.S(24)), BackColor = Color.Transparent };
         var sub = new Label { Text = "Sua área de trabalho em seções, do jeito que você desenhar.", Font = Tema.Fonte(14), ForeColor = Tema.TextoFraco, AutoSize = true, Location = new Point(Tema.S(30), Tema.S(66)), BackColor = Color.Transparent };
         Controls.Add(titulo); Controls.Add(sub);
 

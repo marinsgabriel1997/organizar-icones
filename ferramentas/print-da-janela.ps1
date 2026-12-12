@@ -1,5 +1,5 @@
 ﻿# Tira um print de uma janela pelo título (para conferir a interface).
-param([string]$titulo = 'Organizar ícones', [string]$saida = "$PSScriptRoot\..\print-janela.png")
+param([string]$titulo = 'Organizador de Ícones', [string]$saida = "$PSScriptRoot\..\print-janela.png")
 Add-Type -AssemblyName System.Drawing
 Add-Type -Namespace W -Name J -MemberDefinition @'
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);

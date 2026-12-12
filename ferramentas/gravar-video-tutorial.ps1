@@ -10,7 +10,6 @@ $pastaVideo = Join-Path $raiz 'video'
 New-Item -ItemType Directory -Force $pastaVideo | Out-Null
 $log = Join-Path $pastaVideo 'gravacao.log'
 Set-Content $log '' -Encoding UTF8
-$relogio = New-Object Diagnostics.Stopwatch
 $legendas = New-Object System.Collections.ArrayList
 # Falas do tutorial: uma por linha em narracao-tutorial.txt. Cada fala vira legenda e, se houver,
 # o áudio video\audio\fala-NN.wav. A próxima fala só começa quando a anterior terminou.
@@ -19,17 +18,24 @@ $arqDuracoes = Join-Path $PSScriptRoot '..\video\audio\duracoes.txt'
 $duracoes = if (Test-Path $arqDuracoes) { @(Get-Content $arqDuracoes | ForEach-Object { [double]::Parse($_, [Globalization.CultureInfo]::InvariantCulture) }) } else { @($falas | ForEach-Object { 0.4 + $_.Length / 15.0 }) }
 $falaFim = 0.0
 $destaque = $null
-$trechosCortados = New-Object System.Collections.ArrayList
-# tempo no vídeo final, depois de tirar os trechos cortados
+# trechos do vídeo com outra velocidade: @(início, fim, fator) no relógio do roteiro; fator 0 = corta
+$trechos = New-Object System.Collections.ArrayList
+$atraso = 0.0
+# tempo no vídeo final: desconta o atraso do início da gravação e os trechos acelerados/cortados
 function NoFinal($s) {
     $menos = 0.0
-    foreach ($c in $trechosCortados) { if ($s -ge $c[1]) { $menos += $c[1] - $c[0] } elseif ($s -gt $c[0]) { $menos += $s - $c[0] } }
-    $s - $menos
+    foreach ($c in $trechos) {
+        $fim = [math]::Min($s, $c[1])
+        if ($fim -le $c[0]) { continue }
+        $dentro = $fim - $c[0]
+        $menos += $(if ($c[2] -eq 0) { $dentro } else { $dentro - $dentro / $c[2] })
+    }
+    [math]::Max(0, $s - $menos - $atraso)
 }
 function Fala($n) {
-    while ($relogio.Elapsed.TotalSeconds -lt $script:falaFim) { [Mao]::Esperar(40) }
+    while ([Gravador]::Relogio.Elapsed.TotalSeconds -lt $script:falaFim) { [Mao]::Esperar(40) }
     if ($n -eq 0) { return }
-    $agora = $relogio.Elapsed.TotalSeconds
+    $agora = [Gravador]::Relogio.Elapsed.TotalSeconds
     [void]$legendas.Add(@($agora, $falas[$n - 1], $n))
     $script:falaFim = $agora + $duracoes[$n - 1] + 0.25
     Anotar "Fala $($n): $($falas[$n - 1])"
@@ -68,6 +74,42 @@ public static class Bagunca
 Add-Type -TypeDefinition ($texto.Substring($ini, $fim - $ini) + $bagunca) -ReferencedAssemblies System.Drawing, System.Windows.Forms
 Add-Type -TypeDefinition @'
 using System; using System.Threading; using System.Runtime.InteropServices;
+public static class Gravador
+{
+    // Relógio do roteiro e amostras (relógio, tempo do vídeo) que o ffmpeg informa em -progress.
+    public static System.Diagnostics.Stopwatch Relogio = new System.Diagnostics.Stopwatch();
+    public static System.Collections.Generic.List<double> Diferencas = new System.Collections.Generic.List<double>();
+    public static System.Diagnostics.Process Processo;
+    public static void Iniciar(string argumentos)
+    {
+        var info = new System.Diagnostics.ProcessStartInfo("ffmpeg", argumentos)
+            { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, CreateNoWindow = true };
+        Processo = System.Diagnostics.Process.Start(info);
+        Relogio.Start();
+        new Thread(() =>
+        {
+            string l;
+            while ((l = Processo.StandardOutput.ReadLine()) != null)
+            {
+                if (!l.StartsWith("out_time_us=")) continue;
+                long us;
+                if (long.TryParse(l.Substring(12), out us) && us > 0)
+                    lock (Diferencas) Diferencas.Add(Relogio.Elapsed.TotalSeconds - us / 1e6);
+            }
+        }) { IsBackground = true }.Start();
+    }
+    // quanto o vídeo está atrás do relógio (mediana das amostras)
+    public static double Atraso()
+    {
+        lock (Diferencas)
+        {
+            if (Diferencas.Count == 0) return 0;
+            var d = new System.Collections.Generic.List<double>(Diferencas); d.Sort();
+            return d[d.Count / 2];
+        }
+    }
+    public static void Parar() { Processo.StandardInput.Write("q"); Processo.WaitForExit(30000); }
+}
 public static class Mao
 {
     [StructLayout(LayoutKind.Sequential)] public struct P { public int X, Y; }
@@ -169,33 +211,32 @@ try {
 
     # --- 3. grava ---
     if (-not $SemGravar) {
-        $info = New-Object Diagnostics.ProcessStartInfo 'ffmpeg'
-        $info.Arguments = '-y -loglevel error -f gdigrab -framerate 30 -draw_mouse 1 -i desktop -vf scale=1920:-2 -c:v libx264 -preset ultrafast -crf 16 "' + (Join-Path $pastaVideo 'gravacao-bruta.mkv') + '"'
-        $info.UseShellExecute = $false; $info.RedirectStandardInput = $true; $info.CreateNoWindow = $true
-        $ffmpeg = [Diagnostics.Process]::Start($info)
+        # tela inteira em 4K pela placa de vídeo (Desktop Duplication + NVENC): sem perder quadros
+        [Gravador]::Iniciar('-y -loglevel error -nostats -progress pipe:1 -f lavfi -i ddagrab=output_idx=0:framerate=30:draw_mouse=1,hwdownload,format=bgra,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p -c:v h264_nvenc -preset p5 -cq 16 -colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv "' + (Join-Path $pastaVideo 'gravacao-bruta.mkv') + '"')
+        $ffmpeg = [Gravador]::Processo
         Anotar 'Gravando.'
-    }
-    $relogio.Start()
+    } else { [Gravador]::Relogio.Start() }
+    [Mao]::Esperar(1500)
     [Mao]::Esperar(800)
     Fala 1   # bagunça
     Fala 2   # abra o programa
 
     # --- 4. abre o programa pelo atalho ---
-    $atalho = Achar 'Organizar ícones*'
-    $script:destaque = @($relogio.Elapsed.TotalSeconds, ($atalho.X + [int]($g.Sx / 2)), ($atalho.Y + (S 26)))
+    $atalho = Achar 'Organizador de Ícones*'
+    $script:destaque = @([Gravador]::Relogio.Elapsed.TotalSeconds, ($atalho.X + [int]($g.Sx / 2)), ($atalho.Y + (S 26)))
     [Mao]::Esperar(1800)
     [Mao]::Ir($atalho.X + [int]($g.Sx / 2), $atalho.Y + (S 30), 1200); [Mao]::Esperar(200)
     [Mao]::Duplo()
     $janela = $null
-    $esperaIni = $relogio.Elapsed.TotalSeconds
+    $esperaIni = [Gravador]::Relogio.Elapsed.TotalSeconds
     for ($t = 0; $t -lt 225 -and -not $janela; $t++) {
         [Mao]::Esperar(400)
-        $janela = Get-Process powershell -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq 'Organizar ícones' } | Select-Object -First 1
+        $janela = Get-Process powershell -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq 'Organizador de Ícones' } | Select-Object -First 1
     }
     if (-not $janela) { throw 'A janela do programa não abriu.' }
-    $esperaFim = $relogio.Elapsed.TotalSeconds
+    $esperaFim = [Gravador]::Relogio.Elapsed.TotalSeconds
     # demora para abrir: o trecho parado sai do vídeo
-    if ($esperaFim - $esperaIni -gt 3) { [void]$trechosCortados.Add(@(($esperaIni + 1.2), ($esperaFim - 0.3))) }
+    if ($esperaFim - $esperaIni -gt 3) { [void]$trechos.Add(@(($esperaIni + 1.2), ($esperaFim - 0.3), 0)) }
     Anotar ('O programa levou ' + [math]::Round($esperaFim - $esperaIni, 1) + ' s para abrir.')
     [Mao]::Esperar(1200)
     $h = $janela.MainWindowHandle
@@ -250,6 +291,12 @@ try {
         $movidos += $a
     }
     Anotar "Arrastados: $($movidos.Count) ícones."
+    $arrIni = $script:falaFim; $arrFim = [Gravador]::Relogio.Elapsed.TotalSeconds
+    if ($arrFim - $arrIni -gt 8) {
+        $fator = [math]::Round(($arrFim - $arrIni) / 7, 2)
+        [void]$trechos.Add(@($arrIni, $arrFim, $fator))
+        Anotar "Arrasto acelerado $($fator)x no vídeo ($([math]::Round($arrFim - $arrIni)) s viram 7 s)."
+    }
     [Mao]::Esperar(400)
 
     # --- 7. Gravar posição dos ícones ---
@@ -301,8 +348,9 @@ try {
 catch { Anotar ('ERRO: ' + $_.Exception.Message); $interrompido = $true }
 finally {
     if ($ffmpeg) {
-        $fimVideo = $relogio.Elapsed.TotalSeconds
-        $ffmpeg.StandardInput.Write('q'); $ffmpeg.WaitForExit(30000) | Out-Null; Anotar 'Gravação parada.'
+        $fimVideo = [Gravador]::Relogio.Elapsed.TotalSeconds
+        $atraso = [Gravador]::Atraso()
+        [Gravador]::Parar(); Anotar ('Gravação parada. Início do vídeo atrasado ' + [math]::Round($atraso, 2) + ' s em relação ao roteiro.')
       if (-not $interrompido) {
         # legendas no formato ASS, queimadas no vídeo final
         function Tempo($s) { $ts = [TimeSpan]::FromSeconds((NoFinal $s)); '{0}:{1:00}:{2:00}.{3:00}' -f $ts.Hours, $ts.Minutes, $ts.Seconds, [int]($ts.Milliseconds / 10) }
@@ -328,14 +376,24 @@ finally {
         }
         [IO.File]::WriteAllText((Join-Path $pastaVideo 'legendas.ass'), ($ass -join "`r`n"), (New-Object Text.UTF8Encoding $false))
         Anotar 'Juntando as legendas ao vídeo...'
-        $filtroVideo = 'subtitles=legendas.ass'
-        if ($trechosCortados.Count -gt 0) {
-            $partes = $trechosCortados | ForEach-Object { 'between(t\,{0}\,{1})' -f ([string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0:0.000}', $_[0])), ([string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0:0.000}', $_[1])) }
-            $filtroVideo = "select='not(" + ($partes -join '+') + ")',setpts=N/(30*TB)," + $filtroVideo
+        # pedaços do vídeo (no tempo do vídeo bruto) com a velocidade de cada um
+        function Num($x) { [string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0:0.000}', $x) }
+        $pedacos = @(); $cursor = 0.0
+        foreach ($c in ($trechos | Sort-Object { $_[0] })) {
+            $a = $c[0] - $atraso; $b = $c[1] - $atraso
+            if ($a -gt $cursor) { $pedacos += , @($cursor, $a, 1) }
+            if ($c[2] -ne 0) { $pedacos += , @($a, $b, $c[2]) }
+            $cursor = $b
         }
+        $pedacos += , @($cursor, 100000, 1)
+        $partesV = @(); $i = 0
+        foreach ($p in $pedacos) {
+            $partesV += "[0:v]trim=start=$(Num $p[0]):end=$(Num $p[1]),setpts=(PTS-STARTPTS)/$(Num $p[2])[v$i]"; $i++
+        }
+        $filtroVideo = ($partesV -join ';') + ';' + ((0..($i - 1) | ForEach-Object { "[v$_]" }) -join '') + "concat=n=$($i):v=1:a=0,subtitles=legendas.ass[video]"
         Push-Location $pastaVideo
         # áudio da narração: cada video\audio\fala-NN.wav entra no momento da sua legenda
-        $entradas = @('-i', 'gravacao-bruta.mkv'); $filtros = @(); $rotulos = ''; $k = 0
+        $entradas = @('-i', 'gravacao-bruta.mkv'); $filtros = @($filtroVideo); $rotulos = ''; $k = 0
         foreach ($l in $legendas) {
             $wav = Join-Path $pastaVideo ('audio\fala-{0:00}.wav' -f $l[2])
             if (-not (Test-Path $wav)) { continue }
@@ -344,16 +402,16 @@ finally {
         }
         if ($k -gt 0) {
             $filtro = ($filtros -join ';') + ";$($rotulos)amix=inputs=$($k):normalize=0[audio]"
-            & ffmpeg -y -loglevel error @entradas -filter_complex $filtro -map 0:v -map '[audio]' -vf $filtroVideo -c:v libx264 -preset slow -crf 24 -pix_fmt yuv420p -c:a aac -b:a 160k -movflags +faststart tutorial-organizar-icones.mp4
+            & ffmpeg -y -loglevel error @entradas -filter_complex $filtro -map '[video]' -map '[audio]' -c:v h264_nvenc -preset p6 -cq 21 -pix_fmt yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv -c:a aac -b:a 192k -movflags +faststart tutorial-organizar-icones.mp4
         } else {
-            & ffmpeg -y -loglevel error -i gravacao-bruta.mkv -vf $filtroVideo -c:v libx264 -preset slow -crf 24 -pix_fmt yuv420p -movflags +faststart tutorial-organizar-icones.mp4
+            & ffmpeg -y -loglevel error -i gravacao-bruta.mkv -filter_complex $filtroVideo -map '[video]' -c:v h264_nvenc -preset p6 -cq 21 -pix_fmt yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv -movflags +faststart tutorial-organizar-icones.mp4
         }
         Pop-Location
         Anotar ('Vídeo final: ' + (Join-Path $pastaVideo 'tutorial-organizar-icones.mp4'))
       }
     }
     # --- 9. devolve como estava ---
-    Get-Process powershell -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq 'Organizar ícones' } | ForEach-Object { $_.CloseMainWindow() | Out-Null }
+    Get-Process powershell -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq 'Organizador de Ícones' } | ForEach-Object { $_.CloseMainWindow() | Out-Null }
     Copy-Item (Join-Path $backup 'secoes.txt') $secoes -Force
     Anotar ($P::ArrumarAgora($raiz))
     try { (New-Object -ComObject Shell.Application).UndoMinimizeALL() } catch { }

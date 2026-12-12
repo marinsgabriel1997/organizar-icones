@@ -1,4 +1,4 @@
-# Organizar ícones da área de trabalho
+# Organizador de Ícones
 
 Separa os ícones da área de trabalho do Windows em **seções** (Internet, Ferramentas, Jogos, Scripts…). Cada seção ganha um painel com título desenhado no papel de parede. A cada login, cada ícone volta para a sua seção, e um atalho novo vai sozinho para a seção certa.
 
@@ -28,7 +28,7 @@ Separa os ícones da área de trabalho do Windows em **seções** (Internet, Fer
 
 Abre a janela do programa. Na primeira vez ele:
 
-- cria na área de trabalho o atalho **Organizar ícones**, para abrir o programa depois;
+- cria na área de trabalho o atalho **Organizador de Ícones**, para abrir o programa depois (é o único atalho que ele põe na área de trabalho);
 - guarda uma cópia do seu papel de parede e da posição atual dos ícones (para o **Voltar como era antes**);
 - cria o perfil **Principal** a partir do exemplo e liga esse perfil à sua tela.
 
@@ -38,7 +38,7 @@ Abre a janela do programa. Na primeira vez ele:
 
 ## Uso no dia a dia
 
-![Janela do Organizar ícones](docs/janela-principal.png)
+![Janela do Organizador de Ícones](docs/janela-principal.png)
 
 - **Perfil** (no topo): qual perfil de seções vale nesta tela. Clique para trocar, criar um novo ou duplicar o atual (veja [Perfis e telas](#perfis-e-telas)).
 - **Arrumar agora**: põe cada ícone na sua seção e redesenha os painéis no papel de parede.
@@ -155,9 +155,9 @@ Os painéis com título são desenhados **dentro da imagem do papel de parede**.
 
 ### Quando roda
 
-A cada login, pelo atalho na pasta Inicializar. Ele espera a área de trabalho carregar, posiciona os ícones e refaz o papel de parede. E sempre que você clica em **Arrumar área de trabalho**.
+A cada login, pelo atalho na pasta Inicializar. Ele espera a área de trabalho carregar, posiciona os ícones e refaz o papel de parede. E sempre que você clica em **Arrumar agora**.
 
-Com **Arrumar ícones novos sozinho** ligado, um PowerShell sem janela fica de olho nas pastas da área de trabalho (a sua e a pública). Quando aparece um arquivo ou atalho novo, ele espera 2 segundos sem novidade e arruma os ícones, sem redesenhar o papel de parede. Ele é ligado por um segundo atalho na pasta Inicializar (`Organizar icones - arrumar icones novos.lnk`) e anota o número do processo em `vigia.pid`, para o programa conseguir desligá-lo.
+Com **Arrumar ícones novos sozinho** ligado, um PowerShell sem janela fica de olho nas pastas da área de trabalho (a sua e a pública). Quando aparece um arquivo ou atalho novo, ele espera 2 segundos sem novidade e arruma os ícones, sem redesenhar o papel de parede. Ele é ligado por um segundo atalho na pasta Inicializar (`Organizador de Icones - arrumar icones novos.lnk`) e anota o número do processo em `vigia.pid`, para o programa conseguir desligá-lo.
 
 ### Comandos
 
@@ -190,4 +190,4 @@ organizar-icones.ps1 -Vigiar     # fica rodando e arruma cada ícone novo na hor
 
 ## Desinstalar
 
-Na janela do programa, clique em **Voltar como era antes**: os ícones voltam para onde estavam, o papel de parede volta a ser o original e o arranjo automático é desligado. Depois apague o atalho **Organizar ícones** da área de trabalho e a pasta do projeto.
+Na janela do programa, clique em **Voltar como era antes**: os ícones voltam para onde estavam, o papel de parede volta a ser o original e o arranjo automático é desligado. Depois apague o atalho **Organizador de Ícones** da área de trabalho e a pasta do projeto.

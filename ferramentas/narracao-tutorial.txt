@@ -1,5 +1,5 @@
 Sua área de trabalho está uma bagunça? Vamos organizar tudo em seções.
-Abra o programa pelo atalho Organizar ícones.
+Abra o programa pelo atalho Organizador de Ícones.
 Arraste a janela para o lado, para liberar a tela.
 No topo fica o perfil desta tela: dá para ter um perfil para cada resolução.
 Clique em Editar seções.
