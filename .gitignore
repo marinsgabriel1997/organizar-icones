@@ -1,0 +1,10 @@
+# Programas compilados (gerar com compilar.bat)
+*.exe
+
+# Arquivos pessoais de cada máquina
+secoes.txt
+layout*.txt
+icones.log
+papel-de-parede-*.jpg
+*.png
+!docs/*.png
