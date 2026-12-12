@@ -1,0 +1,25 @@
+Sua área de trabalho está uma bagunça? Vamos organizar tudo em seções.
+Abra o programa pelo atalho Organizar ícones.
+Arraste a janela para o lado, para liberar a tela.
+Clique em Editar seções.
+A tela vira uma grade, presa às posições dos ícones.
+Clique e arraste para desenhar uma seção, e dê um nome a ela: Internet.
+Lojas de jogos.
+Ferramentas.
+Jogos.
+Sistema e hardware.
+Outros.
+E Scripts.
+Pronto: clique em Salvar seções.
+Os painéis aparecem no papel de parede.
+Agora arraste cada ícone para a seção onde ele deve ficar.
+Com tudo no lugar, clique em Gravar posição dos ícones.
+Pronto: cada ícone tem o seu lugar.
+E os ícones novos, de programas que você instalar depois?
+Abra Editar seções de novo.
+Clique com o botão direito na seção Outros e marque Recebe os ícones novos.
+Salve, e todo ícone novo vai cair em Outros.
+Se os ícones se bagunçarem...
+é só clicar em Arrumar agora, e cada um volta para a sua seção.
+Ligue Arrumar ao iniciar o Windows, e os ícones voltam para o lugar a cada login.
+E ligue Arrumar ícones novos sozinho: um atalho novo vai na hora para a seção dele.

@@ -9,7 +9,7 @@ Organizar ícones: separa os ícones da área de trabalho em seções, com os t�
   organizar-icones.ps1 -Esperar    arruma depois que a área de trabalho carregar (usado ao iniciar o Windows)
   organizar-icones.ps1 -Vigiar     fica de olho na área de trabalho e arruma cada ícone novo na hora
 
-A configuração fica em secoes.txt, na mesma pasta. O que acontece fica em organizar-icones.log.
+As seções ficam em perfis\<nome>.txt, um perfil por arquivo; telas.txt diz qual perfil vale em cada tela. O que acontece fica em organizar-icones.log.
 Projeto: https://github.com/marinsgabriel1997/organizar-icones
 #>
 param(
@@ -309,8 +309,7 @@ public static class Programa
             File.WriteAllText(posicoes, sb.ToString(), new UTF8Encoding(false));
         }
 
-        string secoes = Path.Combine(pasta, "secoes.txt"), exemplo = Path.Combine(pasta, "secoes.exemplo.txt");
-        if (!File.Exists(secoes) && File.Exists(exemplo)) File.Copy(exemplo, secoes);
+        Perfis.Migrar(pasta);
 
         string atalhoPrograma = Path.Combine(Desktop, "Organizar ícones.lnk");
         if (Script != null && !File.Exists(atalhoPrograma))
@@ -326,14 +325,15 @@ public static class Programa
     public static string ArrumarAgora(string pasta)
     {
         Pasta = pasta;
-        string secoes = Path.Combine(pasta, "secoes.txt");
-        if (!File.Exists(secoes)) return "Ainda não há seções. Clique em \"Editar seções\" para desenhar as primeiras.";
+        string secoes = Perfis.ArquivoAtual(pasta);
+        if (secoes == null) return "Esta tela (" + Perfis.Tela() + ") ainda não tem perfil. Escolha um perfil acima ou clique em \"Editar seções\".";
         Secoes.Aplicar(secoes, false, true);
+        if (Secoes.UltimoNaoCabe != null) return "Não arrumei: " + Secoes.UltimoNaoCabe + " Escolha outro perfil para esta tela.";
         return "Pronto: " + Secoes.UltimoTotal + " ícones arrumados em " + Secoes.UltimasSecoes + " seções."
             + (Secoes.UltimosSemLugar > 0 ? " " + Secoes.UltimosSemLugar + " ficaram fora (veja o organizar-icones.log)." : "");
     }
 
-    public static string GravarPosicoes(string pasta) { Pasta = pasta; return Secoes.GravarPosicoes(pasta); }
+    public static string GravarPosicoes(string pasta) { Pasta = pasta; return Secoes.GravarPosicoes(Perfis.ArquivoAtual(pasta)); }
 
     public static bool InicioLigado() { return File.Exists(AtalhoInicio); }
 
@@ -410,13 +410,14 @@ public static class Programa
             vigias.Add(w);
         }
         Log("Vigia ligada: arruma na hora os ícones novos da área de trabalho.");
-        string secoes = Path.Combine(pasta, "secoes.txt");
         while (true)
         {
             Thread.Sleep(1000);
             bool agora = false;
             lock (trava) { if (pendente && (DateTime.Now - ultimo).TotalSeconds >= 2) { pendente = false; agora = true; } }
-            if (!agora || !File.Exists(secoes)) continue;
+            if (!agora) continue;
+            string secoes = Perfis.ArquivoAtual(pasta);
+            if (secoes == null) continue;
             try
             {
                 Secoes.Aplicar(secoes, false, false);
@@ -459,11 +460,11 @@ public static class Programa
 
     public static string Resumo(string pasta)
     {
-        string secoes = Path.Combine(pasta, "secoes.txt");
-        if (!File.Exists(secoes)) return "Comece por \"Editar seções\".";
+        string perfil = Perfis.PerfilDaTela(pasta);
+        if (perfil == null) return "Esta tela ainda não tem perfil. Escolha um acima ou comece por \"Editar seções\".";
         string papel;
-        int n = Secoes.LerConfig(secoes, out papel).Count;
-        return n + " seções configuradas." + (InicioLigado() ? " Arruma sozinho a cada login." : "") + (VigiaLigada() ? " Ícones novos vão na hora para a seção." : "");
+        int n = Secoes.LerConfig(Perfis.Arquivo(pasta, perfil), out papel).Count;
+        return "Perfil " + perfil + ": " + n + " seções." + (InicioLigado() ? " Arruma sozinho a cada login." : "") + (VigiaLigada() ? " Ícones novos vão na hora para a seção." : "");
     }
 
     // Ponto de entrada chamado pelo organizar-icones.ps1.
@@ -478,8 +479,9 @@ public static class Programa
             {
                 SetProcessDPIAware();
                 if (comando == "vigiar") { Vigiar(pasta); return; }
-                string secoes = Path.Combine(pasta, "secoes.txt");
-                if (!File.Exists(secoes)) throw new Exception("não achei " + secoes);
+                try { Perfis.Migrar(pasta); } catch (Exception e) { Log("ERRO ao criar os perfis: " + e.Message); }
+                string secoes = Perfis.ArquivoAtual(pasta);
+                if (secoes == null) { Log("A tela " + Perfis.Tela() + " não tem perfil; não mexi nos ícones."); return; }
                 resultado = Secoes.Aplicar(secoes, esperar, true, comando == "grade");
             }
             catch (Exception e) { Log("ERRO: " + e.Message); resultado = 2; }
@@ -488,6 +490,120 @@ public static class Programa
         if (Thread.CurrentThread.GetApartmentState() == ApartmentState.STA) corpo();
         else { var th = new Thread(corpo); th.SetApartmentState(ApartmentState.STA); th.Start(); th.Join(); }
         return resultado;
+    }
+}
+
+// Perfis: cada perfil é um conjunto de seções (perfis\<nome>.txt). Cada tela (resolução + escala)
+// tem um perfil ligado a ela em telas.txt. Um perfil cabe numa tela quando a grade da tela tem
+// colunas e linhas suficientes para todas as seções: um perfil menor cabe numa tela maior.
+public static class Perfis
+{
+    public static string Pasta(string raiz) { return Path.Combine(raiz, "perfis"); }
+    public static string Arquivo(string raiz, string nome) { return Path.Combine(Pasta(raiz), nome + ".txt"); }
+    static string ArquivoTelas(string raiz) { return Path.Combine(raiz, "telas.txt"); }
+
+    // A tela de agora, como texto: "3840x2160 125%"
+    public static string Tela()
+    {
+        var b = Screen.PrimaryScreen.Bounds;
+        int escala;
+        using (var g = Graphics.FromHwnd(IntPtr.Zero)) escala = (int)Math.Round(g.DpiX * 100 / 96);
+        return b.Width + "x" + b.Height + " " + escala + "%";
+    }
+    // Para o "feito em" de um perfil novo: "3840x2160 125%, grade 40x17"
+    public static string FeitoEmAgora()
+    {
+        var g = Secoes.MedirGrade();
+        return Tela() + ", grade " + g.Colunas + "x" + g.Linhas;
+    }
+
+    public static List<string> Nomes(string raiz)
+    {
+        if (!Directory.Exists(Pasta(raiz))) return new List<string>();
+        return Directory.GetFiles(Pasta(raiz), "*.txt").Select(f => Path.GetFileNameWithoutExtension(f))
+            .OrderBy(n => n, StringComparer.CurrentCultureIgnoreCase).ToList();
+    }
+
+    public static Dictionary<string, string> LerTelas(string raiz)
+    {
+        var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (!File.Exists(ArquivoTelas(raiz))) return d;
+        foreach (string l in File.ReadAllLines(ArquivoTelas(raiz), Encoding.UTF8))
+        {
+            if (l.TrimStart().StartsWith("#")) continue;
+            int i = l.IndexOf('=');
+            if (i > 0) d[l.Substring(0, i).Trim()] = l.Substring(i + 1).Trim();
+        }
+        return d;
+    }
+
+    public static void LigarTela(string raiz, string tela, string perfil)
+    {
+        var d = LerTelas(raiz);
+        d[tela] = perfil;
+        var sb = new StringBuilder("# Qual perfil vale em cada tela (resolução e escala). O programa escolhe sozinho pela tela de agora.\r\n");
+        foreach (var kv in d) sb.Append(kv.Key + " = " + kv.Value + "\r\n");
+        File.WriteAllText(ArquivoTelas(raiz), sb.ToString(), new UTF8Encoding(false));
+    }
+
+    public static string PerfilDaTela(string raiz)
+    {
+        string nome;
+        if (!LerTelas(raiz).TryGetValue(Tela(), out nome)) return null;
+        return File.Exists(Arquivo(raiz, nome)) ? nome : null;
+    }
+
+    public static string ArquivoAtual(string raiz)
+    {
+        string nome = PerfilDaTela(raiz);
+        return nome == null ? null : Arquivo(raiz, nome);
+    }
+
+    // Tamanho que o perfil ocupa, em células: { colunas, linhas }
+    public static int[] Tamanho(List<Secoes.Secao> secoes)
+    {
+        int c = 0, l = 0;
+        foreach (var s in secoes) { c = Math.Max(c, s.Col + s.Larg); l = Math.Max(l, s.Lin + s.Alt); }
+        return new[] { c, l };
+    }
+
+    // null se cabe; senão, o motivo em palavras
+    public static string NaoCabe(List<Secoes.Secao> secoes, int colunas, int linhas)
+    {
+        var t = Tamanho(secoes);
+        if (t[0] <= colunas && t[1] <= linhas) return null;
+        return "o perfil precisa de " + t[0] + " colunas e " + t[1] + " linhas, e esta tela tem " + colunas + " x " + linhas + ".";
+    }
+
+    // Primeira vez com perfis: o secoes.txt antigo (ou o exemplo) vira o perfil "Principal", ligado à tela de agora.
+    public static void Migrar(string raiz)
+    {
+        Directory.CreateDirectory(Pasta(raiz));
+        if (Nomes(raiz).Count > 0) return;
+        string antigo = Path.Combine(raiz, "secoes.txt"), exemplo = Path.Combine(raiz, "secoes.exemplo.txt");
+        string principal = Arquivo(raiz, "Principal");
+        string origem = File.Exists(antigo) ? antigo : (File.Exists(exemplo) ? exemplo : null);
+        if (origem == null) return;
+        string papel;
+        var secoes = Secoes.LerConfig(origem, out papel);
+        Secoes.GravarConfig(principal, papel, secoes, FeitoEmAgora());
+        if (origem == antigo) File.Move(antigo, antigo + ".antigo");
+        LigarTela(raiz, Tela(), "Principal");
+        Programa.Log("Perfis: " + Path.GetFileName(origem) + " virou o perfil Principal, ligado à tela " + Tela() + ".");
+    }
+
+    // Cria um perfil vazio (ou cópia de outro) e liga à tela de agora.
+    public static string Criar(string raiz, string nome, string copiarDe)
+    {
+        foreach (char c in Path.GetInvalidFileNameChars()) if (nome.IndexOf(c) >= 0) throw new Exception("o nome não pode ter " + c);
+        string arq = Arquivo(raiz, nome);
+        if (File.Exists(arq)) throw new Exception("já existe um perfil chamado " + nome);
+        Directory.CreateDirectory(Pasta(raiz));
+        string papel = "papel-de-parede-original.jpg";
+        var secoes = copiarDe != null ? Secoes.LerConfig(Arquivo(raiz, copiarDe), out papel) : new List<Secoes.Secao>();
+        Secoes.GravarConfig(arq, papel, secoes, FeitoEmAgora());
+        LigarTela(raiz, Tela(), nome);
+        return arq;
     }
 }
 
@@ -555,6 +671,7 @@ public static class Secoes
     {
         var secoes = new List<Secao>();
         papelBase = null;
+        UltimoFeitoEm = null;
         Secao atual = null;
         int nLinha = 0;
         foreach (string bruta in File.ReadAllLines(arquivo, Encoding.UTF8))
@@ -573,6 +690,7 @@ public static class Secoes
             string chave = Normalizar(linha.Substring(0, igual));
             string valor = linha.Substring(igual + 1).Trim();
             if (chave == "papel") { papelBase = valor; continue; }
+            if (chave == "feito em") { UltimoFeitoEm = valor; continue; }
             if (atual == null) throw new Exception("secoes.txt linha " + nLinha + ": falta o [Nome da seção] antes");
             if (chave == "largura") atual.Larg = Numero(valor, nLinha);
             else if (chave == "altura") atual.Alt = Numero(valor, nLinha) + 1; // + a faixa do título
@@ -586,23 +704,34 @@ public static class Secoes
 
     const string CabecalhoConfig =
 @"# SEÇÕES DA ÁREA DE TRABALHO
-# Este arquivo é gravado pelo Organizar ícones (botão ""Configurar seções""), mas também pode ser editado à mão.
+# Este arquivo é gravado pelo Organizar ícones (botão ""Editar seções""), mas também pode ser editado à mão.
 #
 #   [Nome da seção]   o título que aparece na tela
 #   largura = 5       quantos ícones lado a lado
 #   altura = 2        quantas fileiras de ícones (o título fica em cima, à parte)
 #   coluna = 1        coluna da tela onde a seção começa (contando a partir de 1)
 #   linha = 1         linha da tela onde fica o título da seção
+#   feito em = ...    a tela em que o perfil foi desenhado (só informação)
 #   regra = Steam.lnk qual ícone entra na seção. * vale ""qualquer coisa"" (*.url = jogos da Steam).
 #                     Nome exato ganha de *; ""regra = *"" recebe os ícones que não têm lugar.
 ";
 
-    // Grava o secoes.txt na mesma forma que LerConfig lê.
-    public static void GravarConfig(string arquivo, string papelBase, List<Secao> secoes)
+    // "feito em" do último arquivo lido: a tela em que o perfil foi desenhado
+    public static string UltimoFeitoEm;
+
+    // Grava o perfil na mesma forma que LerConfig lê. Sem feitoEm, mantém o que o arquivo já tinha.
+    public static void GravarConfig(string arquivo, string papelBase, List<Secao> secoes, string feitoEm = null)
     {
+        if (feitoEm == null && File.Exists(arquivo))
+            foreach (string l in File.ReadAllLines(arquivo, Encoding.UTF8))
+            {
+                int i = l.IndexOf('=');
+                if (i > 0 && Normalizar(l.Substring(0, i)) == "feito em") { feitoEm = l.Substring(i + 1).Trim(); break; }
+            }
         var sb = new StringBuilder();
         sb.Append(CabecalhoConfig.Replace("\r\n", "\n").Replace("\n", "\r\n"));
         sb.AppendLine();
+        if (!string.IsNullOrEmpty(feitoEm)) sb.AppendLine("feito em = " + feitoEm);
         if (!string.IsNullOrEmpty(papelBase)) { sb.AppendLine("papel = " + papelBase); sb.AppendLine(); }
         foreach (var s in secoes)
         {
@@ -620,6 +749,8 @@ public static class Secoes
     public static int Aplicar(string arquivo, bool esperar, bool comPapel, bool soGrade = false)
     {
         string pasta = Path.GetDirectoryName(Path.GetFullPath(arquivo));
+        if (Path.GetFileName(pasta).Equals("perfis", StringComparison.OrdinalIgnoreCase)) pasta = Path.GetDirectoryName(pasta);
+        UltimoNaoCabe = null;
         string papelBase;
         var secoes = LerConfig(arquivo, out papelBase);
         if (papelBase != null && !Path.IsPathRooted(papelBase)) papelBase = Path.Combine(pasta, papelBase);
@@ -644,10 +775,14 @@ public static class Secoes
 
         var trab = new Programa.RETANGULO(); SystemParametersInfo(0x30, 0, ref trab, 0);
         int colunas = (trab.dir - trab.esq) / sx, linhas = (trab.baixo - trab.topo) / sy;
-        foreach (var s in secoes)
-            if (s.Col + s.Larg > colunas || s.Lin + s.Alt > linhas)
-                Programa.Log("Aviso: a seção [" + s.Nome + "] sai da tela, que tem " + colunas + " colunas e " + linhas + " linhas"
-                    + " (a seção vai até a coluna " + (s.Col + s.Larg) + " e a linha " + (s.Lin + s.Alt) + ").");
+        // perfil maior que a tela: não mexe em nada (senão os ícones iriam para fora da tela)
+        UltimoNaoCabe = Perfis.NaoCabe(secoes, colunas, linhas);
+        if (UltimoNaoCabe != null)
+        {
+            Programa.LiberarPidls(icones);
+            Programa.Log("Não arrumei: " + UltimoNaoCabe);
+            return 3;
+        }
         for (int a = 0; a < secoes.Count; a++)
             for (int b = a + 1; b < secoes.Count; b++)
             {
@@ -732,13 +867,13 @@ public static class Secoes
 
 
     public static int UltimoTotal, UltimasSecoes, UltimosSemLugar;
+    public static string UltimoNaoCabe;   // motivo, quando o perfil não coube na tela
 
     // Lê onde cada ícone está agora e grava no secoes.txt a seção de cada um, na ordem em que
     // a pessoa arrumou (de cima para baixo, da esquerda para a direita). Depois alinha tudo.
-    public static string GravarPosicoes(string pasta)
+    public static string GravarPosicoes(string arquivo)
     {
-        string arquivo = Path.Combine(pasta, "secoes.txt");
-        if (!File.Exists(arquivo)) return "Ainda não há seções. Clique em \"Editar seções\" primeiro.";
+        if (arquivo == null || !File.Exists(arquivo)) return "Esta tela ainda não tem perfil. Clique em \"Editar seções\" primeiro.";
         string papel;
         var secoes = LerConfig(arquivo, out papel);
         var g = MedirGrade();
@@ -1012,6 +1147,7 @@ public class Cartao : Control
 {
     public string Icone, Titulo, Descricao;
     public bool TemInterruptor, Ligado;
+    public string Seta = "\uE76C";
     bool sobre;
     public Cartao(string icone, string titulo, string descricao)
     {
@@ -1065,7 +1201,7 @@ public class Cartao : Control
         else
         {
             using (var fs = new Font(Tema.FonteIcones, Tema.S(12), FontStyle.Regular, GraphicsUnit.Pixel))
-                TextRenderer.DrawText(g, "\uE76C", fs, new Rectangle(Width - Tema.S(44), 0, Tema.S(24), Height), Tema.TextoFraco, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                TextRenderer.DrawText(g, Seta, fs, new Rectangle(Width - Tema.S(44), 0, Tema.S(24), Height), Tema.TextoFraco, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
         }
     }
 }
@@ -1081,7 +1217,7 @@ public class PerguntaNome : Form
         FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; MinimizeBox = false; ShowInTaskbar = false;
         StartPosition = FormStartPosition.CenterScreen; TopMost = true;
         BackColor = Tema.Fundo; ClientSize = new Size(Tema.S(380), Tema.S(150));
-        var rotulo = new Label { Text = "Nome da seção", ForeColor = Tema.TextoFraco, Font = Tema.Fonte(13), AutoSize = true, Location = new Point(Tema.S(20), Tema.S(18)) };
+        var rotulo = new Label { Text = titulo.ToLower().Contains("perfil") ? "Nome do perfil" : "Nome da seção", ForeColor = Tema.TextoFraco, Font = Tema.Fonte(13), AutoSize = true, Location = new Point(Tema.S(20), Tema.S(18)) };
         caixa = new TextBox { Text = valor, Font = Tema.Fonte(16), BackColor = Tema.Cartao, ForeColor = Tema.Texto, BorderStyle = BorderStyle.FixedSingle,
             Location = new Point(Tema.S(20), Tema.S(42)), Width = Tema.S(340) };
         var ok = new Botao("OK", true) { Location = new Point(Tema.S(240), Tema.S(96)), Size = new Size(Tema.S(120), Tema.S(36)) };
@@ -1350,7 +1486,7 @@ public class EditorDeSecoes : Form
 public class JanelaPrincipal : Form
 {
     readonly string pasta;
-    Cartao inicio, vigia;
+    Cartao inicio, vigia, perfil;
     Label status;
 
     public JanelaPrincipal(string pastaDoProjeto)
@@ -1360,7 +1496,7 @@ public class JanelaPrincipal : Form
         FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = Tema.Fundo;
-        ClientSize = new Size(Tema.S(560), Tema.S(686));
+        ClientSize = new Size(Tema.S(560), Tema.S(782));
         try { Icon = Icon.ExtractAssociatedIcon(Path.Combine(Environment.SystemDirectory, "imageres.dll")); } catch { }
 
         var titulo = new Label { Text = "Organizar ícones", Font = Tema.Fonte(28, true), ForeColor = Tema.Texto, AutoSize = true, Location = new Point(Tema.S(28), Tema.S(24)), BackColor = Color.Transparent };
@@ -1368,6 +1504,11 @@ public class JanelaPrincipal : Form
         Controls.Add(titulo); Controls.Add(sub);
 
         int y = Tema.S(108), h = Tema.S(84), gap = Tema.S(12), w = ClientSize.Width - Tema.S(56);
+        perfil = NovoCartao("\uE7F4", "", "", ref y, h, gap, w);
+        perfil.Seta = "\uE70D";
+        perfil.Click += (s, e) => MenuDePerfis();
+        AtualizarPerfil();
+        y += Tema.S(8);
         var arrumar = NovoCartao("\uE895", "Arrumar agora", "Coloca cada ícone na sua seção e redesenha os painéis no papel de parede.", ref y, h, gap, w);
         var editar = NovoCartao("\uE70F", "Editar seções", "Desenhe as seções direto na tela, com o mouse.", ref y, h, gap, w);
         var gravar = NovoCartao("\uE74E", "Gravar posição dos ícones", "Arraste os ícones para dentro dos painéis e grave: cada um passa a ter o seu lugar.", ref y, h, gap, w);
@@ -1415,6 +1556,71 @@ public class JanelaPrincipal : Form
         Mostrar(Programa.Resumo(pasta));
     }
 
+    // Cartão do topo: qual perfil vale nesta tela e onde ele foi feito.
+    void AtualizarPerfil()
+    {
+        string nome = Perfis.PerfilDaTela(pasta);
+        string tela = Perfis.Tela().Replace("x", "×");
+        if (nome == null)
+        {
+            perfil.Titulo = "Esta tela ainda não tem perfil";
+            perfil.Descricao = "Tela " + tela + ". Clique para escolher um perfil ou criar um novo.";
+        }
+        else
+        {
+            string papel; Secoes.LerConfig(Perfis.Arquivo(pasta, nome), out papel);
+            string feito = Secoes.UltimoFeitoEm;
+            perfil.Titulo = "Perfil: " + nome;
+            perfil.Descricao = "Tela " + tela + (feito != null ? " · feito em " + feito.Replace("x", "×") : "") + ". Clique para trocar.";
+        }
+        perfil.Invalidate();
+    }
+
+    // Lista os perfis: os que não cabem na tela aparecem apagados, com o motivo.
+    void MenuDePerfis()
+    {
+        var menu = new ContextMenuStrip { Renderer = new MenuEscuro(), Font = Tema.Fonte(14), ShowImageMargin = false };
+        string atual = Perfis.PerfilDaTela(pasta);
+        var grade = Secoes.MedirGrade();
+        foreach (string nome in Perfis.Nomes(pasta))
+        {
+            string papel, motivo;
+            List<Secoes.Secao> lista;
+            try { lista = Secoes.LerConfig(Perfis.Arquivo(pasta, nome), out papel); motivo = Perfis.NaoCabe(lista, grade.Colunas, grade.Linhas); }
+            catch (Exception ex) { motivo = "arquivo com erro: " + ex.Message; }
+            string feito = Secoes.UltimoFeitoEm;
+            string texto = nome + (feito != null ? "   (feito em " + feito.Replace("x", "×") + ")" : "");
+            var item = new ToolStripMenuItem(motivo == null ? texto : texto + "   — não cabe") { Checked = nome == atual, Enabled = motivo == null };
+            if (motivo != null) item.ToolTipText = motivo;
+            string escolhido = nome;
+            item.Click += (a, b) =>
+            {
+                Perfis.LigarTela(pasta, Perfis.Tela(), escolhido);
+                AtualizarPerfil();
+                Rodar(() => Programa.ArrumarAgora(pasta));
+            };
+            menu.Items.Add(item);
+        }
+        if (menu.Items.Count > 0) menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("Novo perfil…", null, (a, b) => NovoPerfil(null));
+        if (atual != null) menu.Items.Add("Duplicar \"" + atual + "\"…", null, (a, b) => NovoPerfil(atual));
+        menu.ShowItemToolTips = true;
+        menu.Show(perfil, new Point(Tema.S(18), perfil.Height - Tema.S(6)));
+    }
+
+    void NovoPerfil(string copiarDe)
+    {
+        using (var p = new PerguntaNome(copiarDe == null ? "Novo perfil" : "Duplicar perfil", copiarDe == null ? "" : copiarDe + " (cópia)"))
+        {
+            if (p.ShowDialog(this) != DialogResult.OK) return;
+            try { Perfis.Criar(pasta, p.Resposta, copiarDe); }
+            catch (Exception ex) { Mostrar("Erro: " + ex.Message); return; }
+        }
+        AtualizarPerfil();
+        if (copiarDe == null) { Mostrar("Perfil criado e ligado a esta tela. Agora desenhe as seções."); EditarSecoes(); }
+        else Rodar(() => Programa.ArrumarAgora(pasta));
+    }
+
     Cartao NovoCartao(string icone, string titulo, string descricao, ref int y, int h, int gap, int w)
     {
         var c = new Cartao(icone, titulo, descricao) { Location = new Point(Tema.S(28), y), Size = new Size(w, h) };
@@ -1435,9 +1641,20 @@ public class JanelaPrincipal : Form
 
     void EditarSecoes()
     {
-        string arquivo = Path.Combine(pasta, "secoes.txt");
+        string arquivo = Perfis.ArquivoAtual(pasta);
+        if (arquivo == null)
+        {
+            using (var p = new PerguntaNome("Nome do perfil desta tela", "Principal"))
+            {
+                if (p.ShowDialog(this) != DialogResult.OK) return;
+                try { arquivo = Perfis.Criar(pasta, p.Resposta, null); }
+                catch (Exception ex) { Mostrar("Erro: " + ex.Message); return; }
+            }
+            AtualizarPerfil();
+        }
         string papel = "papel-de-parede-original.jpg";
-        var lista = File.Exists(arquivo) ? Secoes.LerConfig(arquivo, out papel) : new List<Secoes.Secao>();
+        var lista = Secoes.LerConfig(arquivo, out papel);
+        if (papel == null) papel = "papel-de-parede-original.jpg";
         var grade = Secoes.MedirGrade();
         Secoes.PapelLimpo(pasta, papel);
         Hide();
@@ -1451,7 +1668,8 @@ public class JanelaPrincipal : Form
         Show(); Activate();
         if (r == DialogResult.OK)
         {
-            Secoes.GravarConfig(arquivo, papel, lista);
+            Secoes.GravarConfig(arquivo, papel, lista, Perfis.FeitoEmAgora());
+            AtualizarPerfil();
             Rodar(() => Programa.ArrumarAgora(pasta) + "\nAgora arraste os ícones para os painéis e clique em \"Gravar posição dos ícones\".");
         }
         else Rodar(() => { Programa.ArrumarAgora(pasta); return "Edição cancelada. Nada mudou."; });

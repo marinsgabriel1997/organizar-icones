@@ -1,7 +1,7 @@
 ﻿# Grava o vídeo tutorial: ícones bagunçados -> abre o programa -> desenha as seções -> arrasta ícones
 # para os painéis -> "Gravar posição dos ícones" -> bagunça alguns -> "Arrumar agora".
 # O mouse anda sozinho. No fim, devolve a configuração e a arrumação que existiam antes.
-# Para parar a qualquer momento: aperte Esc.
+# Para parar a qualquer momento: aperte Ctrl+Shift+X.
 # Progresso: video\gravacao.log   Vídeo bruto: video\gravacao-bruta.mkv
 param([switch]$SemGravar)
 $ErrorActionPreference = 'Stop'
@@ -12,8 +12,21 @@ $log = Join-Path $pastaVideo 'gravacao.log'
 Set-Content $log '' -Encoding UTF8
 $relogio = New-Object Diagnostics.Stopwatch
 $legendas = New-Object System.Collections.ArrayList
-# Legenda do tutorial: anota o momento (desde o início da gravação) e o texto.
-function Legenda($t) { [void]$legendas.Add(@($relogio.Elapsed.TotalSeconds, $t)); Anotar "Legenda: $t" }
+# Falas do tutorial: uma por linha em narracao-tutorial.txt. Cada fala vira legenda e, se houver,
+# o áudio video\audio\fala-NN.wav. A próxima fala só começa quando a anterior terminou.
+$falas = @(Get-Content (Join-Path $PSScriptRoot 'narracao-tutorial.txt') -Encoding UTF8 | Where-Object { $_.Trim() })
+$arqDuracoes = Join-Path $PSScriptRoot '..\video\audio\duracoes.txt'
+$duracoes = if (Test-Path $arqDuracoes) { @(Get-Content $arqDuracoes | ForEach-Object { [double]::Parse($_, [Globalization.CultureInfo]::InvariantCulture) }) } else { @($falas | ForEach-Object { 0.4 + $_.Length / 15.0 }) }
+$falaFim = 0.0
+$destaque = $null
+function Fala($n) {
+    while ($relogio.Elapsed.TotalSeconds -lt $script:falaFim) { [Mao]::Esperar(40) }
+    if ($n -eq 0) { return }
+    $agora = $relogio.Elapsed.TotalSeconds
+    [void]$legendas.Add(@($agora, $falas[$n - 1], $n))
+    $script:falaFim = $agora + $duracoes[$n - 1] + 0.25
+    Anotar "Fala $($n): $($falas[$n - 1])"
+}
 function Anotar($t) { $l = (Get-Date -Format 'HH:mm:ss') + '  ' + $t; Add-Content $log $l -Encoding UTF8; Write-Host $l }
 
 # --- carrega o código do programa e um "mão" para mexer o mouse ---
@@ -26,7 +39,7 @@ $bagunca = @'
 public static class Bagunca
 {
     // Espalha os icones em celulas sorteadas, para o comeco do video.
-    public static void Espalhar(int colunas, int linhas, int sx, int sy, int semente)
+    public static void Espalhar(int coluna0, int colunas, int linhas, int sx, int sy, int semente)
     {
         var visao = OrganizarIcones.Programa.PegarVisaoDaAreaDeTrabalho();
         var lista = OrganizarIcones.Programa.LerIcones(visao);
@@ -38,7 +51,7 @@ public static class Bagunca
         for (int i = 0; i < lista.Count; i++)
         {
             pidls[i] = lista[i].Pidl;
-            pts[i] = new OrganizarIcones.PONTO { x = 17 + (celulas[i] % colunas) * sx, y = 2 + (celulas[i] / colunas) * sy };
+            pts[i] = new OrganizarIcones.PONTO { x = 17 + (coluna0 + celulas[i] % colunas) * sx, y = 2 + (celulas[i] / colunas) * sy };
         }
         for (int k = 0; k < 2; k++) { visao.SelectAndPositionItems((uint)pidls.Length, pidls, pts, 0x80); System.Threading.Thread.Sleep(150); }
         OrganizarIcones.Programa.LiberarPidls(lista);
@@ -59,10 +72,11 @@ public static class Mao
     [DllImport("user32.dll")] static extern short GetAsyncKeyState(int tecla);
     public static void Checar()
     {
-        if ((GetAsyncKeyState(0x1B) & 0x8000) != 0)
+        // Ctrl + Shift + X
+        if ((GetAsyncKeyState(0x11) & 0x8000) != 0 && (GetAsyncKeyState(0x10) & 0x8000) != 0 && (GetAsyncKeyState(0x58) & 0x8000) != 0)
         {
             mouse_event(ESQ_SOBE, 0, 0, 0, IntPtr.Zero);
-            throw new Exception("PARADO: Esc apertado.");
+            throw new Exception("PARADO: Ctrl+Shift+X apertado.");
         }
     }
     public static void Esperar(int ms) { for (int i = 0; i < ms; i += 40) { Checar(); Thread.Sleep(40); } }
@@ -84,6 +98,17 @@ public static class Mao
     public static void Clicar() { mouse_event(ESQ_DESCE, 0, 0, 0, IntPtr.Zero); Thread.Sleep(70); mouse_event(ESQ_SOBE, 0, 0, 0, IntPtr.Zero); }
     public static void Duplo() { Clicar(); Thread.Sleep(90); Clicar(); }
     public static void Direito() { mouse_event(DIR_DESCE, 0, 0, 0, IntPtr.Zero); Thread.Sleep(70); mouse_event(DIR_SOBE, 0, 0, 0, IntPtr.Zero); }
+    public static void Rapido(int x1, int y1, int x2, int y2)
+    {
+        double r = Ritmo; Ritmo = 1;
+        Ir(x1, y1, 110); Thread.Sleep(25);
+        mouse_event(ESQ_DESCE, 0, 0, 0, IntPtr.Zero); Thread.Sleep(45);
+        P a; GetCursorPos(out a);
+        for (int i = 1; i <= 4; i++) { SetCursorPos(a.X + i * 4, a.Y + i * 3); Thread.Sleep(8); }
+        Ir(x2, y2, 150); Thread.Sleep(35);
+        mouse_event(ESQ_SOBE, 0, 0, 0, IntPtr.Zero); Thread.Sleep(50);
+        Ritmo = r;
+    }
     public static void Arrastar(int x1, int y1, int x2, int y2, int ms)
     {
         Ir(x1, y1, 450); Thread.Sleep(60);
@@ -113,13 +138,16 @@ function CY($l) { $g.Topo + $l * $g.Sy + [int]($g.Sy / 2) }
 # --- 1. guarda como está agora ---
 $backup = Join-Path $pastaVideo 'antes-do-video'
 New-Item -ItemType Directory -Force $backup | Out-Null
-$secoes = Join-Path $raiz 'secoes.txt'
+$secoes = [OrganizarIcones.Perfis]::ArquivoAtual($raiz)
+if (-not $secoes) { throw 'Esta tela não tem perfil; abra o programa e crie um antes de gravar.' }
 Copy-Item $secoes (Join-Path $backup 'secoes.txt') -Force
 $antes = Icones
 $antes | ForEach-Object { "$($_.X)`t$($_.Y)`t$($_.Nome)" } | Set-Content (Join-Path $backup 'posicoes.txt') -Encoding UTF8
 Anotar "Guardado: secoes.txt e posição de $($antes.Count) ícones em $backup"
 
-$ffmpeg = $null; $interrompido = $false
+$ffmpeg = $null; $interrompido = $false; $rnd2 = New-Object Random 3
+$papelReal = $null
+$secoesReais = [OrganizarIcones.Secoes]::LerConfig((Join-Path $backup 'secoes.txt'), [ref]$papelReal)
 try {
     # --- 2. começa do zero: sem seções, papel original, ícones espalhados ---
     Set-Content $secoes 'papel = papel-de-parede-original.jpg' -Encoding UTF8
@@ -127,7 +155,7 @@ try {
     $shell = New-Object -ComObject Shell.Application
     $shell.MinimizeAll()
     Start-Sleep 1
-    [Bagunca]::Espalhar($g.Colunas - 8, $g.Linhas, $g.Sx, $g.Sy, 7)
+    [Bagunca]::Espalhar(11, 20, $g.Linhas, $g.Sx, $g.Sy, 7)
     Anotar 'Ícones espalhados, sem seções.'
     [Mao]::Ir(3500, 1900, 300)
     Start-Sleep 1
@@ -138,122 +166,123 @@ try {
         $info.Arguments = '-y -loglevel error -f gdigrab -framerate 30 -draw_mouse 1 -i desktop -vf scale=1920:-2 -c:v libx264 -preset ultrafast -crf 16 "' + (Join-Path $pastaVideo 'gravacao-bruta.mkv') + '"'
         $info.UseShellExecute = $false; $info.RedirectStandardInput = $true; $info.CreateNoWindow = $true
         $ffmpeg = [Diagnostics.Process]::Start($info)
-        $relogio.Start()
         Anotar 'Gravando.'
     }
-    [Mao]::Esperar(1000)
-    Legenda 'Os ícones estão todos bagunçados. Vamos organizar em seções.'
-    [Mao]::Esperar(3000)
-    Legenda 'Abra o programa pelo atalho "Organizar ícones"'
+    $relogio.Start()
+    [Mao]::Esperar(800)
+    Fala 1   # bagunça
+    Fala 2   # abra o programa
 
     # --- 4. abre o programa pelo atalho ---
     $atalho = Achar 'Organizar ícones*'
-    [Mao]::Ir($atalho.X + [int]($g.Sx / 2), $atalho.Y + (S 30), 1200); [Mao]::Esperar(300)
+    $script:destaque = @($relogio.Elapsed.TotalSeconds, ($atalho.X + [int]($g.Sx / 2)), ($atalho.Y + (S 26)))
+    [Mao]::Esperar(1800)
+    [Mao]::Ir($atalho.X + [int]($g.Sx / 2), $atalho.Y + (S 30), 1200); [Mao]::Esperar(200)
     [Mao]::Duplo()
     $janela = $null
     for ($t = 0; $t -lt 60 -and -not $janela; $t++) {
-        [Mao]::Esperar(500)
+        [Mao]::Esperar(400)
         $janela = Get-Process powershell -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq 'Organizar ícones' } | Select-Object -First 1
     }
     if (-not $janela) { throw 'A janela do programa não abriu.' }
-    [Mao]::Esperar(2000)
+    [Mao]::Esperar(1200)
     $h = $janela.MainWindowHandle
     function Origem { $o = New-Object Mao+P; [void][Mao]::ClientToScreen($h, [ref]$o); $o }
-    # arrasta a janela para a direita, para liberar a área de trabalho
-    Legenda 'Arraste a janela para o lado, para liberar a tela'
+    Fala 3   # arraste a janela
     $o = Origem
     [Mao]::Arrastar($o.X + (S 300), $o.Y - (S 16), 3840 - (S 560) - 120 + (S 300), 260 - (S 16), 900)
-    [Mao]::Esperar(1000)
     $o = Origem
-    function Cartao($i) { [Mao]::Ir($o.X + (S 280), $o.Y + (S (150 + 96 * $i)), 900); [Mao]::Esperar(250); [Mao]::Clicar() }
+    function Cartao($i) { [Mao]::Ir($o.X + (S 280), $o.Y + (S (254 + 96 * $i)), 900); [Mao]::Esperar(200); [Mao]::Clicar() }
     Anotar 'Programa aberto.'
 
-    # --- 5. Editar seções ---
-    Legenda 'Clique em "Editar seções"'
+    # --- 5. Editar seções: desenha as mesmas seções do secoes.txt de verdade ---
+    Fala 4   # clique em Editar seções
     Cartao 1
-    [Mao]::Esperar(3000)
-    Legenda 'A tela vira uma grade. Clique e arraste para desenhar cada seção'
-    [Mao]::Esperar(2000)
-    $secoesDoVideo = @(
-        @{ Nome = 'Internet';    C1 = 0;  L1 = 1; C2 = 4;  L2 = 4 },
-        @{ Nome = 'Ferramentas'; C1 = 0;  L1 = 5; C2 = 4;  L2 = 9 },
-        @{ Nome = 'Jogos';       C1 = 5;  L1 = 1; C2 = 10; L2 = 9 },
-        @{ Nome = 'Outros';      C1 = 11; L1 = 1; C2 = 21; L2 = 9 }
-    )
-    foreach ($s in $secoesDoVideo) {
-        if ($s.Nome -ne 'Internet') { Legenda ('Desenhe a seção ' + $s.Nome) }
-        [Mao]::Arrastar((CX $s.C1), (CY $s.L1), (CX $s.C2), (CY $s.L2), 1400)
-        [Mao]::Esperar(400)
-        Legenda ('Dê um nome para a seção: ' + $s.Nome)
-        [Mao]::Esperar(200)
-        foreach ($ch in $s.Nome.ToCharArray()) { [Windows.Forms.SendKeys]::SendWait([string]$ch); [Mao]::Esperar(55) }
-        [Mao]::Esperar(250)
-        [Windows.Forms.SendKeys]::SendWait('{ENTER}')
+    [Mao]::Esperar(2500)
+    Fala 5   # a tela vira uma grade
+    $n = 6
+    foreach ($s in $secoesReais) {
+        Fala $n; $n++
+        [Mao]::Arrastar((CX $s.Col), (CY $s.Lin), (CX ($s.Col + $s.Larg - 1)), (CY ($s.Lin + $s.Alt - 1)), 900)
         [Mao]::Esperar(350)
+        foreach ($ch in $s.Nome.ToCharArray()) { [Windows.Forms.SendKeys]::SendWait([string]$ch); [Mao]::Esperar(40) }
+        [Mao]::Esperar(200)
+        [Windows.Forms.SendKeys]::SendWait('{ENTER}')
+        [Mao]::Esperar(250)
         Anotar "Seção desenhada: $($s.Nome)"
     }
-    # Outros recebe os ícones novos (botão direito -> segunda opção)
-    Legenda 'Botão direito em "Outros" > "Recebe os ícones novos": o que não tiver lugar vai para lá'
-    [Mao]::Ir((CX 16), (CY 5), 900); [Mao]::Esperar(400)
-    [Mao]::Direito(); [Mao]::Esperar(600)
-    foreach ($k in '{DOWN}', '{DOWN}') { [Windows.Forms.SendKeys]::SendWait($k); [Mao]::Esperar(220) }
-    [Mao]::Esperar(500)
-    [Windows.Forms.SendKeys]::SendWait('{ENTER}')
-    [Mao]::Esperar(500)
     # Salvar seções
-    Legenda 'Clique em "Salvar seções"'
+    Fala 13
     $larguraEd = $g.Colunas * $g.Sx; $lb = S 900
     $barraDir = $g.Esq + [int](($larguraEd - $lb) / 2) + $lb
-    [Mao]::Ir($barraDir - (S 12) - (S 75), $g.Topo + (S 48), 1100); [Mao]::Esperar(500)
+    [Mao]::Ir($barraDir - (S 12) - (S 75), $g.Topo + (S 48), 1100); [Mao]::Esperar(250)
     [Mao]::Clicar()
     Anotar 'Seções salvas.'
-    [Mao]::Esperar(2000)
-    Legenda 'Os painéis aparecem no papel de parede, e todos os ícones vão para "Outros"'
-    [Mao]::Esperar(4000)
-    Legenda 'Agora arraste cada ícone para a seção que você quiser'
+    [Mao]::Esperar(1500)
+    Fala 14  # painéis no papel de parede
 
-    # --- 6. arrasta alguns ícones para cada seção ---
-    $destinos = @(
-        @{ C = 0; L = 2; Larg = 5; Nomes = 'Google Chrome*', 'Brave*', 'Firefox*', 'Microsoft Edge*', 'Thunderbird*' },
-        @{ C = 0; L = 6; Larg = 5; Nomes = 'Visual Studio Code*', 'VLC*', 'XnView*', 'Flameshot*', 'FileBot*' },
-        @{ C = 5; L = 2; Larg = 6; Nomes = 'Steam*', 'Epic Games*', 'Forza Horizon*', 'Assetto Corsa*', 'Terraria*', 'Hogwarts*' }
-    )
+    # --- 6. arrasta cada ícone para o lugar que ele tem na arrumação de verdade ---
+    Fala 15
+    $alvos = Get-Content (Join-Path $backup 'posicoes.txt') -Encoding UTF8 | ForEach-Object {
+        $partes = $_ -split "`t", 3; [pscustomobject]@{ X = [int]$partes[0]; Y = [int]$partes[1]; Nome = $partes[2] } } |
+        Sort-Object { [math]::Round($_.Y / $g.Sy) }, X
+    $agora = @{}; foreach ($ic in (Icones)) { $agora[$ic.Nome] = $ic }
     $movidos = @()
-    foreach ($d in $destinos) {
-        $n = 0
-        foreach ($padrao in $d.Nomes) {
-            $ic = Achar $padrao
-            if (-not $ic) { Anotar "Não achei $padrao"; continue }
-            $c = $d.C + ($n % $d.Larg); $l = $d.L + [math]::Floor($n / $d.Larg)
-            [Mao]::Arrastar($ic.X + [int]($g.Sx / 2), $ic.Y + (S 30), (CX $c), (CY $l) - (S 10), 800)
-            $movidos += $ic.Nome; $n++
-        }
+    foreach ($a in $alvos) {
+        $ic = $agora[$a.Nome]
+        if (-not $ic) { continue }
+        if ([math]::Abs($ic.X - $a.X) -lt 10 -and [math]::Abs($ic.Y - $a.Y) -lt 10) { continue }
+        [Mao]::Rapido($ic.X + [int]($g.Sx / 2), $ic.Y + (S 30), $a.X + [int]($g.Sx / 2), $a.Y + (S 30))
+        $movidos += $a
     }
     Anotar "Arrastados: $($movidos.Count) ícones."
-    [Mao]::Esperar(1000)
+    [Mao]::Esperar(400)
 
     # --- 7. Gravar posição dos ícones ---
-    Legenda 'Clique em "Gravar posição dos ícones": cada ícone ganha o seu lugar'
+    Fala 16
     Cartao 2
-    [Mao]::Esperar(5000)
+    [Mao]::Esperar(2500)
+    Fala 17
+
+    # --- 7b. marca a seção que recebe os ícones novos (no editor, depois de gravar) ---
+    Fala 18
+    Fala 19
+    Cartao 1
+    [Mao]::Esperar(2500)
+    Fala 20
+    $rec = $secoesReais | Where-Object { $_.Regras -contains '*' } | Select-Object -First 1
+    if (-not $rec) { $rec = $secoesReais[$secoesReais.Count - 1] }
+    [Mao]::Ir((CX ($rec.Col + [int]($rec.Larg / 2))), (CY ($rec.Lin + 1)), 900); [Mao]::Esperar(300)
+    [Mao]::Direito(); [Mao]::Esperar(700)
+    foreach ($k in '{DOWN}', '{DOWN}') { [Windows.Forms.SendKeys]::SendWait($k); [Mao]::Esperar(300) }
+    [Mao]::Esperar(400)
+    [Windows.Forms.SendKeys]::SendWait('{ENTER}')
+    [Mao]::Esperar(600)
+    Fala 21
+    [Mao]::Ir($barraDir - (S 12) - (S 75), $g.Topo + (S 48), 1100); [Mao]::Esperar(250)
+    [Mao]::Clicar()
+    [Mao]::Esperar(2000)
 
     # --- 8. bagunça alguns e manda arrumar ---
-    Legenda 'Se os ícones se bagunçarem...'
-    $zona = @(@(24, 3), @(27, 5), @(25, 8), @(28, 11), @(24, 13), @(26, 1))
+    Fala 22
+    $zona = @(@(14, 3), @(18, 6), @(15, 10), @(21, 4), @(24, 12), @(19, 14), @(26, 8))
+    $escolhidos = $movidos | Sort-Object { $rnd2.Next() } | Select-Object -First $zona.Count
     $i = 0
-    foreach ($nome in ($movidos | Select-Object -First 6)) {
-        $ic = Icones | Where-Object { $_.Nome -eq $nome } | Select-Object -First 1
-        [Mao]::Arrastar($ic.X + [int]($g.Sx / 2), $ic.Y + (S 30), (CX $zona[$i][0]), (CY $zona[$i][1]), 700)
+    foreach ($a in $escolhidos) {
+        $ic = Icones | Where-Object { $_.Nome -eq $a.Nome } | Select-Object -First 1
+        [Mao]::Arrastar($ic.X + [int]($g.Sx / 2), $ic.Y + (S 30), (CX $zona[$i][0]), (CY $zona[$i][1]), 500)
         $i++
     }
-    [Mao]::Esperar(1000)
-    Legenda '...clique em "Arrumar agora": cada um volta para a sua seção'
+    [Mao]::Esperar(300)
+    Fala 23
     Cartao 0
-    [Mao]::Esperar(4000)
-    Legenda 'Ligue "Arrumar ao iniciar o Windows" e "Arrumar ícones novos sozinho" para ficar sempre assim'
-    [Mao]::Ir($o.X + (S 470), $o.Y + (S (150 + 96 * 3)), 900); [Mao]::Esperar(1200)
-    [Mao]::Ir($o.X + (S 470), $o.Y + (S (150 + 96 * 4)), 700)
-    [Mao]::Esperar(4000)
+    [Mao]::Esperar(2500)
+    Fala 24
+    [Mao]::Ir($o.X + (S 470), $o.Y + (S (254 + 96 * 3)), 900)
+    Fala 25
+    [Mao]::Ir($o.X + (S 470), $o.Y + (S (254 + 96 * 4)), 700)
+    Fala 0   # espera a última fala terminar
+    [Mao]::Esperar(1500)
 }
 catch { Anotar ('ERRO: ' + $_.Exception.Message); $interrompido = $true }
 finally {
@@ -266,16 +295,40 @@ finally {
         $ass = @('[Script Info]', 'ScriptType: v4.00+', 'PlayResX: 1920', 'PlayResY: 1080', '',
             '[V4+ Styles]',
             'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-            'Style: Legenda,Segoe UI Semibold,40,&H00FFFFFF,&H00FFFFFF,&H40261D17,&H40261D17,0,0,0,0,100,100,0,0,3,18,0,2,120,120,110,1', '',
+            'Style: Legenda,Segoe UI Semibold,40,&H00FFFFFF,&H00FFFFFF,&H40261D17,&H40261D17,0,0,0,0,100,100,0,0,3,18,0,2,120,120,110,1',
+            'Style: Anel,Arial,20,&H00FFFFFF,&H00FFFFFF,&H00FF8D5C,&H00000000,0,0,0,0,100,100,0,0,1,4,0,5,0,0,0,1', '',
             '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text')
         for ($k = 0; $k -lt $legendas.Count; $k++) {
             $ini2 = $legendas[$k][0]; $fim2 = if ($k + 1 -lt $legendas.Count) { $legendas[$k + 1][0] } else { $fimVideo }
             $ass += 'Dialogue: 0,' + (Tempo $ini2) + ',' + (Tempo $fim2) + ',Legenda,,0,0,0,,' + $legendas[$k][1]
         }
+        if ($destaque) {
+            $r = 40; $k = [int]($r * 0.55)
+            $anel = "m 0 -$r b $k -$r $r -$k $r 0 b $r $k $k $r 0 $r b -$k $r -$r $k -$r 0 b -$r -$k -$k -$r 0 -$r"
+            $cx = [int]($destaque[1] / 2); $cy = [int]($destaque[2] / 2)
+            for ($q = 0; $q -lt 4; $q++) {
+                $t0 = $destaque[0] + 0.1 + $q * 0.55
+                $ass += 'Dialogue: 1,' + (Tempo $t0) + ',' + (Tempo ($t0 + 0.9)) + ',Anel,,0,0,0,,{\an5\pos(' + $cx + ',' + $cy + ')\bord5\shad0\1a&HFF&\3c&HFF8D5C&\3a&H00&\fscx60\fscy60\t(0,900,\fscx170\fscy170\3a&HFF&)\p1}' + $anel + '{\p0}'
+            }
+            $ass += 'Dialogue: 1,' + (Tempo ($destaque[0] + 0.1)) + ',' + (Tempo ($destaque[0] + 2.6)) + ',Anel,,0,0,0,,{\an5\pos(' + $cx + ',' + $cy + ')\bord4\shad0\1a&HFF&\3c&HFF8D5C&\3a&H30&\fad(200,300)\p1}' + $anel + '{\p0}'
+        }
         [IO.File]::WriteAllText((Join-Path $pastaVideo 'legendas.ass'), ($ass -join "`r`n"), (New-Object Text.UTF8Encoding $false))
         Anotar 'Juntando as legendas ao vídeo...'
         Push-Location $pastaVideo
-        & ffmpeg -y -loglevel error -i gravacao-bruta.mkv -vf "subtitles=legendas.ass" -c:v libx264 -preset slow -crf 24 -pix_fmt yuv420p -movflags +faststart tutorial-organizar-icones.mp4
+        # áudio da narração: cada video\audio\fala-NN.wav entra no momento da sua legenda
+        $entradas = @('-i', 'gravacao-bruta.mkv'); $filtros = @(); $rotulos = ''; $k = 0
+        foreach ($l in $legendas) {
+            $wav = Join-Path $pastaVideo ('audio\fala-{0:00}.wav' -f $l[2])
+            if (-not (Test-Path $wav)) { continue }
+            $k++; $ms = [int]($l[0] * 1000)
+            $entradas += @('-i', $wav); $filtros += "[$($k):a]adelay=$($ms):all=1[a$k]"; $rotulos += "[a$k]"
+        }
+        if ($k -gt 0) {
+            $filtro = ($filtros -join ';') + ";$($rotulos)amix=inputs=$($k):normalize=0[audio]"
+            & ffmpeg -y -loglevel error @entradas -filter_complex $filtro -map 0:v -map '[audio]' -vf "subtitles=legendas.ass" -c:v libx264 -preset slow -crf 24 -pix_fmt yuv420p -c:a aac -b:a 160k -movflags +faststart tutorial-organizar-icones.mp4
+        } else {
+            & ffmpeg -y -loglevel error -i gravacao-bruta.mkv -vf "subtitles=legendas.ass" -c:v libx264 -preset slow -crf 24 -pix_fmt yuv420p -movflags +faststart tutorial-organizar-icones.mp4
+        }
         Pop-Location
         Anotar ('Vídeo final: ' + (Join-Path $pastaVideo 'tutorial-organizar-icones.mp4'))
       }

@@ -14,7 +14,7 @@ Separa os ícones da área de trabalho do Windows em **seções** (Internet, Fer
 
 1. [Instalação](#instalação)
 2. [Uso no dia a dia](#uso-no-dia-a-dia)
-3. [Configuração (`secoes.txt`)](#configuração-secoestxt)
+3. [Configuração (arquivo do perfil)](#configuração-arquivo-do-perfil)
 4. [Como funciona](#como-funciona)
 5. [Problemas comuns](#problemas-comuns)
 6. [Desinstalar](#desinstalar)
@@ -30,7 +30,7 @@ Abre a janela do programa. Na primeira vez ele:
 
 - cria na área de trabalho o atalho **Organizar ícones**, para abrir o programa depois;
 - guarda uma cópia do seu papel de parede e da posição atual dos ícones (para o **Voltar como era antes**);
-- cria o `secoes.txt` a partir do exemplo.
+- cria o perfil **Principal** a partir do exemplo e liga esse perfil à sua tela.
 
 > O Windows pode bloquear scripts baixados da internet. Se aparecer um aviso, clique com o botão direito no arquivo → *Propriedades* → marque *Desbloquear*. Os atalhos rodam com `-ExecutionPolicy Bypass`, que libera **só este script, só naquela execução**: não muda nenhuma configuração do Windows.
 
@@ -40,6 +40,7 @@ Abre a janela do programa. Na primeira vez ele:
 
 ![Janela do Organizar ícones](docs/janela-principal.png)
 
+- **Perfil** (no topo): qual perfil de seções vale nesta tela. Clique para trocar, criar um novo ou duplicar o atual (veja [Perfis e telas](#perfis-e-telas)).
 - **Arrumar agora**: põe cada ícone na sua seção e redesenha os painéis no papel de parede.
 - **Editar seções**: minimiza as janelas e abre o editor em tela cheia, por cima da sua área de trabalho:
   - clique e arraste num espaço vazio para criar uma seção e digite o nome;
@@ -53,13 +54,23 @@ Abre a janela do programa. Na primeira vez ele:
 
 ![Editor de seções em tela cheia](docs/editor-de-secoes.png)
 
-O programa **não fica vigiando** a área de trabalho. Um ícone criado durante o dia vai para a sua seção no próximo login, ou quando você clicar em **Arrumar agora**.
+Com **Arrumar ícones novos sozinho** desligado, um ícone criado durante o dia vai para a sua seção no próximo login, ou quando você clicar em **Arrumar agora**.
+
+### Perfis e telas
+
+Um **perfil** é um conjunto de seções com nome ("Principal", "Notebook", "Jogos"…). Cada tela, ou seja cada resolução com sua escala (ex.: `3840x2160 125%`), tem um perfil ligado a ela, e o programa escolhe sozinho o perfil da tela de agora.
+
+- **Cabe ou não cabe:** o tamanho do perfil é medido em células da grade, não em pixels. Um perfil cabe numa tela quando a grade dela tem colunas e linhas suficientes para todas as seções. Um perfil menor cabe numa tela maior (fica no canto de cima à esquerda); um maior não cabe numa menor e aparece apagado na lista, com o motivo.
+- **Feito em:** cada perfil guarda a tela em que foi desenhado (ex.: `3840x2160 125%, grade 40x17`), mostrado no topo da janela e na lista.
+- **Mudou a resolução ou trocou de monitor:** se a tela nova já tem perfil, ele é usado. Se não tem, ou se o perfil não cabe, o programa **não mexe nos ícones** e avisa na janela, para não embaralhar nada. Aí é só escolher um perfil que caiba, duplicar um ou criar um novo.
+- Os perfis ficam em `perfis\<nome>.txt` e a ligação tela → perfil em `telas.txt`. Quem usava a versão anterior: o `secoes.txt` vira o perfil **Principal** sozinho, e o arquivo antigo fica guardado como `secoes.txt.antigo`.
+- Por enquanto vale **uma tela por vez** (a tela principal). Duas telas ao mesmo tempo ainda não são suportadas.
 
 ---
 
-## Configuração (`secoes.txt`)
+## Configuração (arquivo do perfil)
 
-O programa grava esse arquivo sozinho. Esta parte é para quem quiser editar à mão.
+Cada perfil é um arquivo `perfis\<nome>.txt`. O programa grava esse arquivo sozinho. Esta parte é para quem quiser editar à mão.
 
 Cada seção é uma **tabelinha de ícones** com um título em cima. Você diz o tamanho dela e em que lugar da tela ela fica.
 
