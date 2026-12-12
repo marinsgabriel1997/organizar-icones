@@ -194,13 +194,15 @@ try {
     $o = Origem
     function Cartao($i) { [Mao]::Ir($o.X + (S 280), $o.Y + (S (254 + 96 * $i)), 900); [Mao]::Esperar(200); [Mao]::Clicar() }
     Anotar 'Programa aberto.'
+    Fala 4   # perfil desta tela
+    [Mao]::Ir($o.X + (S 280), $o.Y + (S 150), 900)
 
     # --- 5. Editar seções: desenha as mesmas seções do secoes.txt de verdade ---
-    Fala 4   # clique em Editar seções
+    Fala 5   # clique em Editar seções
     Cartao 1
     [Mao]::Esperar(2500)
-    Fala 5   # a tela vira uma grade
-    $n = 6
+    Fala 6   # a tela vira uma grade
+    $n = 7
     foreach ($s in $secoesReais) {
         Fala $n; $n++
         [Mao]::Arrastar((CX $s.Col), (CY $s.Lin), (CX ($s.Col + $s.Larg - 1)), (CY ($s.Lin + $s.Alt - 1)), 900)
@@ -212,17 +214,17 @@ try {
         Anotar "Seção desenhada: $($s.Nome)"
     }
     # Salvar seções
-    Fala 13
+    Fala 14
     $larguraEd = $g.Colunas * $g.Sx; $lb = S 900
     $barraDir = $g.Esq + [int](($larguraEd - $lb) / 2) + $lb
     [Mao]::Ir($barraDir - (S 12) - (S 75), $g.Topo + (S 48), 1100); [Mao]::Esperar(250)
     [Mao]::Clicar()
     Anotar 'Seções salvas.'
     [Mao]::Esperar(1500)
-    Fala 14  # painéis no papel de parede
+    Fala 15  # painéis no papel de parede
 
     # --- 6. arrasta cada ícone para o lugar que ele tem na arrumação de verdade ---
-    Fala 15
+    Fala 16
     $alvos = Get-Content (Join-Path $backup 'posicoes.txt') -Encoding UTF8 | ForEach-Object {
         $partes = $_ -split "`t", 3; [pscustomobject]@{ X = [int]$partes[0]; Y = [int]$partes[1]; Nome = $partes[2] } } |
         Sort-Object { [math]::Round($_.Y / $g.Sy) }, X
@@ -239,17 +241,17 @@ try {
     [Mao]::Esperar(400)
 
     # --- 7. Gravar posição dos ícones ---
-    Fala 16
+    Fala 17
     Cartao 2
     [Mao]::Esperar(2500)
-    Fala 17
+    Fala 18
 
     # --- 7b. marca a seção que recebe os ícones novos (no editor, depois de gravar) ---
-    Fala 18
     Fala 19
+    Fala 20
     Cartao 1
     [Mao]::Esperar(2500)
-    Fala 20
+    Fala 21
     $rec = $secoesReais | Where-Object { $_.Regras -contains '*' } | Select-Object -First 1
     if (-not $rec) { $rec = $secoesReais[$secoesReais.Count - 1] }
     [Mao]::Ir((CX ($rec.Col + [int]($rec.Larg / 2))), (CY ($rec.Lin + 1)), 900); [Mao]::Esperar(300)
@@ -258,13 +260,13 @@ try {
     [Mao]::Esperar(400)
     [Windows.Forms.SendKeys]::SendWait('{ENTER}')
     [Mao]::Esperar(600)
-    Fala 21
+    Fala 22
     [Mao]::Ir($barraDir - (S 12) - (S 75), $g.Topo + (S 48), 1100); [Mao]::Esperar(250)
     [Mao]::Clicar()
     [Mao]::Esperar(2000)
 
     # --- 8. bagunça alguns e manda arrumar ---
-    Fala 22
+    Fala 23
     $zona = @(@(14, 3), @(18, 6), @(15, 10), @(21, 4), @(24, 12), @(19, 14), @(26, 8))
     $escolhidos = $movidos | Sort-Object { $rnd2.Next() } | Select-Object -First $zona.Count
     $i = 0
@@ -274,12 +276,12 @@ try {
         $i++
     }
     [Mao]::Esperar(300)
-    Fala 23
+    Fala 24
     Cartao 0
     [Mao]::Esperar(2500)
-    Fala 24
-    [Mao]::Ir($o.X + (S 470), $o.Y + (S (254 + 96 * 3)), 900)
     Fala 25
+    [Mao]::Ir($o.X + (S 470), $o.Y + (S (254 + 96 * 3)), 900)
+    Fala 26
     [Mao]::Ir($o.X + (S 470), $o.Y + (S (254 + 96 * 4)), 700)
     Fala 0   # espera a última fala terminar
     [Mao]::Esperar(1500)

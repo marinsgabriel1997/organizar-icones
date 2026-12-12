@@ -1,6 +1,7 @@
 Sua área de trabalho está uma bagunça? Vamos organizar tudo em seções.
 Abra o programa pelo atalho Organizar ícones.
 Arraste a janela para o lado, para liberar a tela.
+No topo fica o perfil desta tela: dá para ter um perfil para cada resolução.
 Clique em Editar seções.
 A tela vira uma grade, presa às posições dos ícones.
 Clique e arraste para desenhar uma seção, e dê um nome a ela: Internet.
