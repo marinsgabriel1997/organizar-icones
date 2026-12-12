@@ -3,13 +3,13 @@
 # O mouse anda sozinho. No fim, devolve a configuração e a arrumação que existiam antes.
 # Para parar a qualquer momento: aperte Ctrl+Shift+X.
 # Progresso: video\gravacao.log   Vídeo bruto: video\gravacao-bruta.mkv
-param([switch]$SemGravar)
+param([switch]$SemGravar, [switch]$SoMontar)
 $ErrorActionPreference = 'Stop'
 $raiz = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $pastaVideo = Join-Path $raiz 'video'
 New-Item -ItemType Directory -Force $pastaVideo | Out-Null
 $log = Join-Path $pastaVideo 'gravacao.log'
-Set-Content $log '' -Encoding UTF8
+if (-not $SoMontar) { Set-Content $log '' -Encoding UTF8 }
 $legendas = New-Object System.Collections.ArrayList
 # Falas do tutorial: uma por linha em narracao-tutorial.txt. Cada fala vira legenda e, se houver,
 # o áudio video\audio\fala-NN.wav. A próxima fala só começa quando a anterior terminou.
@@ -30,7 +30,7 @@ function NoFinal($s) {
         $dentro = $fim - $c[0]
         $menos += $(if ($c[2] -eq 0) { $dentro } else { $dentro - $dentro / $c[2] })
     }
-    [math]::Max(0, $s - $menos - $atraso)
+    [math]::Max(0.0, $s - $menos - $atraso)
 }
 function Fala($n) {
     while ([Gravador]::Relogio.Elapsed.TotalSeconds -lt $script:falaFim) { [Mao]::Esperar(40) }
@@ -41,6 +41,91 @@ function Fala($n) {
     Anotar "Fala $($n): $($falas[$n - 1])"
 }
 function Anotar($t) { $l = (Get-Date -Format 'HH:mm:ss') + '  ' + $t; Add-Content $log $l -Encoding UTF8; Write-Host $l }
+
+# monta o vídeo final, um clipe por fala: cada clipe começa junto com a sua fala e dura o áudio dela.
+# Ação mais curta que a fala: o último quadro fica parado. Ação mais longa: acelera até 1,5x (até 8x se passar de 10 s).
+function Montar {
+    function Num($x) { [string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0:0.000}', [double]$x) }
+    # clipes: @(início no relógio, fim no relógio, velocidade, sobra parada, início no vídeo final)
+    $clipes = New-Object System.Collections.ArrayList
+    $saida = 0.0
+    $primeira = [double]$legendas[0][0]
+    [void]$clipes.Add(@([double]$atraso, $primeira, 1.0, 0.0, 0.0)); $saida = $primeira - $atraso
+    for ($k = 0; $k -lt $legendas.Count; $k++) {
+        $a = [double]$legendas[$k][0]
+        $b = if ($k + 1 -lt $legendas.Count) { [double]$legendas[$k + 1][0] } else { [double]$fimVideo }
+        $alvo = [double]$duracoes[[int]$legendas[$k][2] - 1] + 0.4
+        $dur = $b - $a
+        $vel = 1.0; $sobra = 0.0
+        # ação longa (arrastar os ícones) acelera até 8x; as outras no máximo 1,5x, para o mouse não parecer apressado
+        if ($dur -gt $alvo) { $vel = [math]::Min($(if ($dur -gt 10) { 8.0 } else { 1.5 }), $dur / $alvo) } else { $sobra = $alvo - $dur }
+        [void]$clipes.Add(@($a, $b, $vel, $sobra, $saida))
+        $saida += $dur / $vel + $sobra
+    }
+    # relógio do roteiro -> tempo no vídeo final
+    function NoVideo($s) {
+        $s = [double]$s
+        for ($i = $clipes.Count - 1; $i -ge 0; $i--) {
+            $c = $clipes[$i]
+            if ($s -ge $c[0]) { return $c[4] + [math]::Min($s - $c[0], $c[1] - $c[0]) / $c[2] }
+        }
+        0.0
+    }
+    function Tempo($s) { $ts = [TimeSpan]::FromSeconds([double]$s); '{0}:{1:00}:{2:00}.{3:00}' -f $ts.Hours, $ts.Minutes, $ts.Seconds, [int][math]::Floor($ts.Milliseconds / 10) }
+    $ass = @('[Script Info]', 'ScriptType: v4.00+', 'PlayResX: 1920', 'PlayResY: 1080', '',
+        '[V4+ Styles]',
+        'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
+        'Style: Legenda,Segoe UI Semibold,40,&H00FFFFFF,&H00FFFFFF,&H40261D17,&H40261D17,0,0,0,0,100,100,0,0,3,18,0,2,120,120,110,1',
+        'Style: Anel,Arial,20,&H00FFFFFF,&H00FFFFFF,&H00FF8D5C,&H00000000,0,0,0,0,100,100,0,0,1,4,0,5,0,0,0,1', '',
+        '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text')
+    for ($k = 0; $k -lt $legendas.Count; $k++) {
+        $ini2 = $clipes[$k + 1][4]; $fim2 = if ($k + 2 -lt $clipes.Count) { $clipes[$k + 2][4] } else { $saida }
+        $ass += 'Dialogue: 0,' + (Tempo $ini2) + ',' + (Tempo $fim2) + ',Legenda,,0,0,0,,' + $legendas[$k][1]
+    }
+    if ($destaque) {
+        $r = 40; $q2 = [int]($r * 0.55)
+        $anel = "m 0 -$r b $q2 -$r $r -$q2 $r 0 b $r $q2 $q2 $r 0 $r b -$q2 $r -$r $q2 -$r 0 b -$r -$q2 -$q2 -$r 0 -$r"
+        $cx = [int]($destaque[1] / 2); $cy = [int]($destaque[2] / 2); $d0 = NoVideo $destaque[0]
+        for ($q = 0; $q -lt 4; $q++) {
+            $t0 = $d0 + 0.1 + $q * 0.55
+            $ass += 'Dialogue: 1,' + (Tempo $t0) + ',' + (Tempo ($t0 + 0.9)) + ',Anel,,0,0,0,,{\an5\pos(' + $cx + ',' + $cy + ')\bord5\shad0\1a&HFF&\3c&HFF8D5C&\3a&H00&\fscx60\fscy60\t(0,900,\fscx170\fscy170\3a&HFF&)\p1}' + $anel + '{\p0}'
+        }
+        $ass += 'Dialogue: 1,' + (Tempo ($d0 + 0.1)) + ',' + (Tempo ($d0 + 2.6)) + ',Anel,,0,0,0,,{\an5\pos(' + $cx + ',' + $cy + ')\bord4\shad0\1a&HFF&\3c&HFF8D5C&\3a&H30&\fad(200,300)\p1}' + $anel + '{\p0}'
+    }
+    [IO.File]::WriteAllText((Join-Path $pastaVideo 'legendas.ass'), ($ass -join "`r`n"), (New-Object Text.UTF8Encoding $false))
+    $relatorio = for ($i = 1; $i -lt $clipes.Count; $i++) { $c = $clipes[$i]; 'fala {0,2}: ação {1,5:0.0} s, velocidade {2:0.00}x, parado {3:0.0} s, começa em {4,6:0.00} s' -f $i, ($c[1] - $c[0]), $c[2], $c[3], $c[4] }
+    $relatorio | Set-Content (Join-Path $pastaVideo 'clipes.txt') -Encoding UTF8
+    Anotar "Juntando $($clipes.Count) clipes, legendas e narração ($([math]::Round($saida, 1)) s)..."
+    $partesV = @()
+    for ($i = 0; $i -lt $clipes.Count; $i++) {
+        $c = $clipes[$i]
+        $pad = if ($c[3] -gt 0.01) { ',tpad=stop_mode=clone:stop_duration=' + (Num $c[3]) } else { '' }
+        $partesV += "[0:v]trim=start=$(Num ($c[0] - $atraso)):end=$(Num ($c[1] - $atraso)),setpts=(PTS-STARTPTS)/$(Num $c[2])$pad[v$i]"
+    }
+    $filtroVideo = ($partesV -join ';') + ';' + ((0..($clipes.Count - 1) | ForEach-Object { "[v$_]" }) -join '') + "concat=n=$($clipes.Count):v=1:a=0,subtitles=legendas.ass[video]"
+    Push-Location $pastaVideo
+    try {
+        # áudio: cada video\audio\fala-NN.wav entra no começo do seu clipe
+        $entradas = @('-i', 'gravacao-bruta.mkv'); $filtros = @($filtroVideo); $rotulos = ''; $n = 0
+        for ($k = 0; $k -lt $legendas.Count; $k++) {
+            $wav = Join-Path $pastaVideo ('audio\fala-{0:00}.wav' -f [int]$legendas[$k][2])
+            if (-not (Test-Path $wav)) { continue }
+            $n++; $ms = [int]($clipes[$k + 1][4] * 1000)
+            $entradas += @('-i', $wav); $filtros += "[$($n):a]adelay=$($ms):all=1[a$n]"; $rotulos += "[a$n]"
+        }
+        $mapa = @('-map', '[video]')
+        if ($n -gt 0) { $filtros += "$($rotulos)amix=inputs=$($n):normalize=0[audio]"; $mapa += @('-map', '[audio]', '-c:a', 'aac', '-b:a', '192k') }
+        & ffmpeg -y -loglevel error @entradas -filter_complex ($filtros -join ';') @mapa -c:v h264_nvenc -preset p6 -cq 21 -pix_fmt yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv -movflags +faststart -t (Num $saida) tutorial-organizar-icones.mp4
+        if ($LASTEXITCODE -ne 0) { throw "ffmpeg saiu com código $LASTEXITCODE" }
+    } finally { Pop-Location }
+    Anotar ('Vídeo final: ' + (Join-Path $pastaVideo 'tutorial-organizar-icones.mp4'))
+}
+if ($SoMontar) {
+    $st = Import-Clixml (Join-Path $pastaVideo 'tempos-da-gravacao.xml')
+    $legendas = @($st.Legendas); $trechos = @($st.Trechos); $atraso = $st.Atraso; $fimVideo = $st.FimVideo; $destaque = $st.Destaque
+    Montar; exit
+}
+
 
 # --- carrega o código do programa e um "mão" para mexer o mouse ---
 $script = Join-Path $raiz 'organizar-icones.ps1'
@@ -65,6 +150,25 @@ public static class Bagunca
         {
             pidls[i] = lista[i].Pidl;
             pts[i] = new OrganizarIcones.PONTO { x = 17 + (coluna0 + celulas[i] % colunas) * sx, y = 2 + (celulas[i] / colunas) * sy };
+        }
+        for (int k = 0; k < 2; k++) { visao.SelectAndPositionItems((uint)pidls.Length, pidls, pts, 0x80); System.Threading.Thread.Sleep(150); }
+        OrganizarIcones.Programa.LiberarPidls(lista);
+    }
+    [System.Runtime.InteropServices.DllImport("shlwapi.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    static extern int StrCmpLogicalW(string a, string b);
+    // Como o "Organizar ícones automaticamente" do Windows: Lixeira primeiro, depois por nome,
+    // de cima para baixo e da esquerda para a direita, a partir do canto.
+    public static void Empilhar(int linhas, int sx, int sy)
+    {
+        var visao = OrganizarIcones.Programa.PegarVisaoDaAreaDeTrabalho();
+        var lista = OrganizarIcones.Programa.LerIcones(visao);
+        System.Func<string, string> chave = n => n.StartsWith("::") ? "" : System.IO.Path.GetFileNameWithoutExtension(n);
+        lista.Sort((a, b) => StrCmpLogicalW(chave(a.Nome), chave(b.Nome)));
+        var pidls = new System.IntPtr[lista.Count]; var pts = new OrganizarIcones.PONTO[lista.Count];
+        for (int i = 0; i < lista.Count; i++)
+        {
+            pidls[i] = lista[i].Pidl;
+            pts[i] = new OrganizarIcones.PONTO { x = 17 + (i / linhas) * sx, y = 2 + (i % linhas) * sy };
         }
         for (int k = 0; k < 2; k++) { visao.SelectAndPositionItems((uint)pidls.Length, pidls, pts, 0x80); System.Threading.Thread.Sleep(150); }
         OrganizarIcones.Programa.LiberarPidls(lista);
@@ -204,8 +308,8 @@ try {
     $shell = New-Object -ComObject Shell.Application
     $shell.MinimizeAll()
     Start-Sleep 1
-    [Bagunca]::Espalhar(11, 20, $g.Linhas, $g.Sx, $g.Sy, 7)
-    Anotar 'Ícones espalhados, sem seções.'
+    [Bagunca]::Empilhar($g.Linhas, $g.Sx, $g.Sy)
+    Anotar 'Ícones empilhados como o Windows arruma, sem seções.'
     [Mao]::Ir(3500, 1900, 300)
     Start-Sleep 1
 
@@ -218,8 +322,17 @@ try {
     } else { [Gravador]::Relogio.Start() }
     [Mao]::Esperar(1500)
     [Mao]::Esperar(800)
-    Fala 1   # bagunça
-    Fala 2   # abra o programa
+    Fala 1   # ícones empilhados
+    # seleciona todos e arrasta para a direita, liberando o lado esquerdo para as seções
+    Fala 2
+    [Mao]::Ir((CX 24), (CY 9), 900); [Mao]::Esperar(200); [Mao]::Clicar(); [Mao]::Esperar(300)
+    [Windows.Forms.SendKeys]::SendWait('^a'); [Mao]::Esperar(900)
+    $primeiro = Icones | Sort-Object X, Y | Select-Object -First 1
+    [Mao]::Arrastar($primeiro.X + [int]($g.Sx / 2), $primeiro.Y + (S 30), $primeiro.X + [int]($g.Sx / 2) + 14 * $g.Sx, $primeiro.Y + (S 30), 1600)
+    [Mao]::Esperar(500)
+    [Mao]::Ir((CX 26), (CY 14), 700); [Mao]::Esperar(150); [Mao]::Clicar(); [Mao]::Esperar(400)
+    Anotar ('Ícones arrastados para a direita: mais à esquerda agora na coluna ' + [math]::Round(((Icones | Measure-Object X -Minimum).Minimum - $g.Esq) / $g.Sx))
+    Fala 3   # abra o programa
 
     # --- 4. abre o programa pelo atalho ---
     $atalho = Achar 'Organizador de Ícones*'
@@ -241,21 +354,21 @@ try {
     [Mao]::Esperar(1200)
     $h = $janela.MainWindowHandle
     function Origem { $o = New-Object Mao+P; [void][Mao]::ClientToScreen($h, [ref]$o); $o }
-    Fala 3   # arraste a janela
+    Fala 4   # arraste a janela
     $o = Origem
     [Mao]::Arrastar($o.X + (S 300), $o.Y - (S 16), 3840 - (S 560) - 120 + (S 300), 260 - (S 16), 900)
     $o = Origem
     function Cartao($i) { [Mao]::Ir($o.X + (S 280), $o.Y + (S (254 + 96 * $i)), 900); [Mao]::Esperar(200); [Mao]::Clicar() }
     Anotar 'Programa aberto.'
-    Fala 4   # perfil desta tela
+    Fala 5   # perfil desta tela
     [Mao]::Ir($o.X + (S 280), $o.Y + (S 150), 900)
 
     # --- 5. Editar seções: desenha as mesmas seções do secoes.txt de verdade ---
-    Fala 5   # clique em Editar seções
+    Fala 6   # clique em Editar seções
     Cartao 1
     [Mao]::Esperar(2500)
-    Fala 6   # a tela vira uma grade
-    $n = 7
+    Fala 7   # a tela vira uma grade
+    $n = 8
     foreach ($s in $secoesReais) {
         Fala $n; $n++
         [Mao]::Arrastar((CX $s.Col), (CY $s.Lin), (CX ($s.Col + $s.Larg - 1)), (CY ($s.Lin + $s.Alt - 1)), 900)
@@ -267,20 +380,31 @@ try {
         Anotar "Seção desenhada: $($s.Nome)"
     }
     # Salvar seções
-    Fala 14
+    Fala 15
     $larguraEd = $g.Colunas * $g.Sx; $lb = S 900
     $barraDir = $g.Esq + [int](($larguraEd - $lb) / 2) + $lb
     [Mao]::Ir($barraDir - (S 12) - (S 75), $g.Topo + (S 48), 1100); [Mao]::Esperar(250)
     [Mao]::Clicar()
     Anotar 'Seções salvas.'
     [Mao]::Esperar(1500)
-    Fala 15  # painéis no papel de parede
+    Fala 16  # painéis no papel de parede
 
     # --- 6. arrasta cada ícone para o lugar que ele tem na arrumação de verdade ---
-    Fala 16
+    Fala 17
     $alvos = Get-Content (Join-Path $backup 'posicoes.txt') -Encoding UTF8 | ForEach-Object {
         $partes = $_ -split "`t", 3; [pscustomobject]@{ X = [int]$partes[0]; Y = [int]$partes[1]; Nome = $partes[2] } } |
-        Sort-Object { [math]::Round($_.Y / $g.Sy) }, X
+        ForEach-Object {
+            # seção do alvo: a de retângulo mais perto do centro do ícone (uma seção de cada vez)
+            $px = $_.X + [int]($g.Sx / 2); $py = $_.Y + (S 30); $melhor = 999; $dist = [double]::MaxValue
+            for ($k = 0; $k -lt $secoesReais.Count; $k++) {
+                $s = $secoesReais[$k]
+                $x1 = (CX $s.Col) - $g.Sx / 2; $x2 = (CX ($s.Col + $s.Larg - 1)) + $g.Sx / 2
+                $y1 = (CY $s.Lin) - $g.Sy / 2; $y2 = (CY ($s.Lin + $s.Alt)) + $g.Sy / 2
+                $dx = [math]::Max(0.0, [math]::Max($x1 - $px, $px - $x2)); $dy = [math]::Max(0.0, [math]::Max($y1 - $py, $py - $y2))
+                if ($dx + $dy -lt $dist) { $dist = $dx + $dy; $melhor = $k }
+            }
+            $_ | Add-Member -NotePropertyName Secao -NotePropertyValue $melhor -PassThru } |
+        Sort-Object Secao, { [math]::Round($_.Y / $g.Sy) }, X
     $agora = @{}; foreach ($ic in (Icones)) { $agora[$ic.Nome] = $ic }
     $movidos = @()
     foreach ($a in $alvos) {
@@ -300,17 +424,17 @@ try {
     [Mao]::Esperar(400)
 
     # --- 7. Gravar posição dos ícones ---
-    Fala 17
+    Fala 18
     Cartao 2
     [Mao]::Esperar(2500)
-    Fala 18
+    Fala 19
 
     # --- 7b. marca a seção que recebe os ícones novos (no editor, depois de gravar) ---
-    Fala 19
     Fala 20
+    Fala 21
     Cartao 1
     [Mao]::Esperar(2500)
-    Fala 21
+    Fala 22
     $rec = $secoesReais | Where-Object { $_.Regras -contains '*' } | Select-Object -First 1
     if (-not $rec) { $rec = $secoesReais[$secoesReais.Count - 1] }
     [Mao]::Ir((CX ($rec.Col + [int]($rec.Larg / 2))), (CY ($rec.Lin + 1)), 900); [Mao]::Esperar(300)
@@ -319,13 +443,13 @@ try {
     [Mao]::Esperar(400)
     [Windows.Forms.SendKeys]::SendWait('{ENTER}')
     [Mao]::Esperar(600)
-    Fala 22
+    Fala 23
     [Mao]::Ir($barraDir - (S 12) - (S 75), $g.Topo + (S 48), 1100); [Mao]::Esperar(250)
     [Mao]::Clicar()
     [Mao]::Esperar(2000)
 
     # --- 8. bagunça alguns e manda arrumar ---
-    Fala 23
+    Fala 24
     $zona = @(@(14, 3), @(18, 6), @(15, 10), @(21, 4), @(24, 12), @(19, 14), @(26, 8))
     $escolhidos = $movidos | Sort-Object { $rnd2.Next() } | Select-Object -First $zona.Count
     $i = 0
@@ -335,12 +459,12 @@ try {
         $i++
     }
     [Mao]::Esperar(300)
-    Fala 24
+    Fala 25
     Cartao 0
     [Mao]::Esperar(2500)
-    Fala 25
-    [Mao]::Ir($o.X + (S 470), $o.Y + (S (254 + 96 * 3)), 900)
     Fala 26
+    [Mao]::Ir($o.X + (S 470), $o.Y + (S (254 + 96 * 3)), 900)
+    Fala 27
     [Mao]::Ir($o.X + (S 470), $o.Y + (S (254 + 96 * 4)), 700)
     Fala 0   # espera a última fala terminar
     [Mao]::Esperar(1500)
@@ -351,69 +475,18 @@ finally {
         $fimVideo = [Gravador]::Relogio.Elapsed.TotalSeconds
         $atraso = [Gravador]::Atraso()
         [Gravador]::Parar(); Anotar ('Gravação parada. Início do vídeo atrasado ' + [math]::Round($atraso, 2) + ' s em relação ao roteiro.')
-      if (-not $interrompido) {
-        # legendas no formato ASS, queimadas no vídeo final
-        function Tempo($s) { $ts = [TimeSpan]::FromSeconds((NoFinal $s)); '{0}:{1:00}:{2:00}.{3:00}' -f $ts.Hours, $ts.Minutes, $ts.Seconds, [int]($ts.Milliseconds / 10) }
-        $ass = @('[Script Info]', 'ScriptType: v4.00+', 'PlayResX: 1920', 'PlayResY: 1080', '',
-            '[V4+ Styles]',
-            'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-            'Style: Legenda,Segoe UI Semibold,40,&H00FFFFFF,&H00FFFFFF,&H40261D17,&H40261D17,0,0,0,0,100,100,0,0,3,18,0,2,120,120,110,1',
-            'Style: Anel,Arial,20,&H00FFFFFF,&H00FFFFFF,&H00FF8D5C,&H00000000,0,0,0,0,100,100,0,0,1,4,0,5,0,0,0,1', '',
-            '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text')
-        for ($k = 0; $k -lt $legendas.Count; $k++) {
-            $ini2 = $legendas[$k][0]; $fim2 = if ($k + 1 -lt $legendas.Count) { $legendas[$k + 1][0] } else { $fimVideo }
-            $ass += 'Dialogue: 0,' + (Tempo $ini2) + ',' + (Tempo $fim2) + ',Legenda,,0,0,0,,' + $legendas[$k][1]
+        # guarda os tempos da gravação: dá para montar de novo com -SoMontar, sem regravar
+        @{ Legendas = $legendas; Trechos = $trechos; Atraso = $atraso; FimVideo = $fimVideo; Destaque = $destaque } | Export-Clixml (Join-Path $pastaVideo 'tempos-da-gravacao.xml')
+        if (-not $interrompido) {
+            try { Montar } catch { Anotar ('ERRO ao montar o vídeo: ' + $_.Exception.Message) }
         }
-        if ($destaque) {
-            $r = 40; $k = [int]($r * 0.55)
-            $anel = "m 0 -$r b $k -$r $r -$k $r 0 b $r $k $k $r 0 $r b -$k $r -$r $k -$r 0 b -$r -$k -$k -$r 0 -$r"
-            $cx = [int]($destaque[1] / 2); $cy = [int]($destaque[2] / 2)
-            for ($q = 0; $q -lt 4; $q++) {
-                $t0 = $destaque[0] + 0.1 + $q * 0.55
-                $ass += 'Dialogue: 1,' + (Tempo $t0) + ',' + (Tempo ($t0 + 0.9)) + ',Anel,,0,0,0,,{\an5\pos(' + $cx + ',' + $cy + ')\bord5\shad0\1a&HFF&\3c&HFF8D5C&\3a&H00&\fscx60\fscy60\t(0,900,\fscx170\fscy170\3a&HFF&)\p1}' + $anel + '{\p0}'
-            }
-            $ass += 'Dialogue: 1,' + (Tempo ($destaque[0] + 0.1)) + ',' + (Tempo ($destaque[0] + 2.6)) + ',Anel,,0,0,0,,{\an5\pos(' + $cx + ',' + $cy + ')\bord4\shad0\1a&HFF&\3c&HFF8D5C&\3a&H30&\fad(200,300)\p1}' + $anel + '{\p0}'
-        }
-        [IO.File]::WriteAllText((Join-Path $pastaVideo 'legendas.ass'), ($ass -join "`r`n"), (New-Object Text.UTF8Encoding $false))
-        Anotar 'Juntando as legendas ao vídeo...'
-        # pedaços do vídeo (no tempo do vídeo bruto) com a velocidade de cada um
-        function Num($x) { [string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0:0.000}', $x) }
-        $pedacos = @(); $cursor = 0.0
-        foreach ($c in ($trechos | Sort-Object { $_[0] })) {
-            $a = $c[0] - $atraso; $b = $c[1] - $atraso
-            if ($a -gt $cursor) { $pedacos += , @($cursor, $a, 1) }
-            if ($c[2] -ne 0) { $pedacos += , @($a, $b, $c[2]) }
-            $cursor = $b
-        }
-        $pedacos += , @($cursor, 100000, 1)
-        $partesV = @(); $i = 0
-        foreach ($p in $pedacos) {
-            $partesV += "[0:v]trim=start=$(Num $p[0]):end=$(Num $p[1]),setpts=(PTS-STARTPTS)/$(Num $p[2])[v$i]"; $i++
-        }
-        $filtroVideo = ($partesV -join ';') + ';' + ((0..($i - 1) | ForEach-Object { "[v$_]" }) -join '') + "concat=n=$($i):v=1:a=0,subtitles=legendas.ass[video]"
-        Push-Location $pastaVideo
-        # áudio da narração: cada video\audio\fala-NN.wav entra no momento da sua legenda
-        $entradas = @('-i', 'gravacao-bruta.mkv'); $filtros = @($filtroVideo); $rotulos = ''; $k = 0
-        foreach ($l in $legendas) {
-            $wav = Join-Path $pastaVideo ('audio\fala-{0:00}.wav' -f $l[2])
-            if (-not (Test-Path $wav)) { continue }
-            $k++; $ms = [int]((NoFinal $l[0]) * 1000)
-            $entradas += @('-i', $wav); $filtros += "[$($k):a]adelay=$($ms):all=1[a$k]"; $rotulos += "[a$k]"
-        }
-        if ($k -gt 0) {
-            $filtro = ($filtros -join ';') + ";$($rotulos)amix=inputs=$($k):normalize=0[audio]"
-            & ffmpeg -y -loglevel error @entradas -filter_complex $filtro -map '[video]' -map '[audio]' -c:v h264_nvenc -preset p6 -cq 21 -pix_fmt yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv -c:a aac -b:a 192k -movflags +faststart tutorial-organizar-icones.mp4
-        } else {
-            & ffmpeg -y -loglevel error -i gravacao-bruta.mkv -filter_complex $filtroVideo -map '[video]' -c:v h264_nvenc -preset p6 -cq 21 -pix_fmt yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv -movflags +faststart tutorial-organizar-icones.mp4
-        }
-        Pop-Location
-        Anotar ('Vídeo final: ' + (Join-Path $pastaVideo 'tutorial-organizar-icones.mp4'))
-      }
     }
     # --- 9. devolve como estava ---
-    Get-Process powershell -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq 'Organizador de Ícones' } | ForEach-Object { $_.CloseMainWindow() | Out-Null }
-    Copy-Item (Join-Path $backup 'secoes.txt') $secoes -Force
-    Anotar ($P::ArrumarAgora($raiz))
-    try { (New-Object -ComObject Shell.Application).UndoMinimizeALL() } catch { }
+    try {
+        Get-Process powershell -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq 'Organizador de Ícones' } | ForEach-Object { $_.CloseMainWindow() | Out-Null }
+        Copy-Item (Join-Path $backup 'secoes.txt') $secoes -Force
+        Anotar ([OrganizarIcones.Programa]::ArrumarAgora($raiz))
+        try { (New-Object -ComObject Shell.Application).UndoMinimizeALL() } catch { }
+    } catch { Anotar ('ERRO ao devolver: ' + $_.Exception.Message) }
     Anotar 'Fim: configuração e arrumação de antes devolvidas.'
 }

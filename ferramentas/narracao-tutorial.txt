@@ -1,5 +1,6 @@
-Sua área de trabalho está uma bagunça? Vamos organizar tudo em seções.
-Abra o programa pelo atalho Organizador de Ícones.
+Sua área de trabalho tem ícones empilhados, sem ordem? Vamos organizar tudo em seções.
+Primeiro, selecione todos os ícones e arraste para a direita, para liberar o lado esquerdo.
+Agora abra o programa pelo atalho Organizador de Ícones.
 Arraste a janela para o lado, para liberar a tela.
 No topo fica o perfil desta tela: dá para ter um perfil para cada resolução.
 Clique em Editar seções.
@@ -13,7 +14,7 @@ Outros.
 E Scripts.
 Pronto: clique em Salvar seções.
 Os painéis aparecem no papel de parede.
-Agora arraste cada ícone para a seção onde ele deve ficar.
+Agora arraste os ícones para as seções, uma seção de cada vez.
 Com tudo no lugar, clique em Gravar posição dos ícones.
 Pronto: cada ícone tem o seu lugar.
 E os ícones novos, de programas que você instalar depois?
