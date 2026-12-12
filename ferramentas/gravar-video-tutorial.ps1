@@ -19,6 +19,13 @@ $arqDuracoes = Join-Path $PSScriptRoot '..\video\audio\duracoes.txt'
 $duracoes = if (Test-Path $arqDuracoes) { @(Get-Content $arqDuracoes | ForEach-Object { [double]::Parse($_, [Globalization.CultureInfo]::InvariantCulture) }) } else { @($falas | ForEach-Object { 0.4 + $_.Length / 15.0 }) }
 $falaFim = 0.0
 $destaque = $null
+$trechosCortados = New-Object System.Collections.ArrayList
+# tempo no vídeo final, depois de tirar os trechos cortados
+function NoFinal($s) {
+    $menos = 0.0
+    foreach ($c in $trechosCortados) { if ($s -ge $c[1]) { $menos += $c[1] - $c[0] } elseif ($s -gt $c[0]) { $menos += $s - $c[0] } }
+    $s - $menos
+}
 function Fala($n) {
     while ($relogio.Elapsed.TotalSeconds -lt $script:falaFim) { [Mao]::Esperar(40) }
     if ($n -eq 0) { return }
@@ -180,11 +187,16 @@ try {
     [Mao]::Ir($atalho.X + [int]($g.Sx / 2), $atalho.Y + (S 30), 1200); [Mao]::Esperar(200)
     [Mao]::Duplo()
     $janela = $null
-    for ($t = 0; $t -lt 60 -and -not $janela; $t++) {
+    $esperaIni = $relogio.Elapsed.TotalSeconds
+    for ($t = 0; $t -lt 225 -and -not $janela; $t++) {
         [Mao]::Esperar(400)
         $janela = Get-Process powershell -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -eq 'Organizar ícones' } | Select-Object -First 1
     }
     if (-not $janela) { throw 'A janela do programa não abriu.' }
+    $esperaFim = $relogio.Elapsed.TotalSeconds
+    # demora para abrir: o trecho parado sai do vídeo
+    if ($esperaFim - $esperaIni -gt 3) { [void]$trechosCortados.Add(@(($esperaIni + 1.2), ($esperaFim - 0.3))) }
+    Anotar ('O programa levou ' + [math]::Round($esperaFim - $esperaIni, 1) + ' s para abrir.')
     [Mao]::Esperar(1200)
     $h = $janela.MainWindowHandle
     function Origem { $o = New-Object Mao+P; [void][Mao]::ClientToScreen($h, [ref]$o); $o }
@@ -293,7 +305,7 @@ finally {
         $ffmpeg.StandardInput.Write('q'); $ffmpeg.WaitForExit(30000) | Out-Null; Anotar 'Gravação parada.'
       if (-not $interrompido) {
         # legendas no formato ASS, queimadas no vídeo final
-        function Tempo($s) { $ts = [TimeSpan]::FromSeconds($s); '{0}:{1:00}:{2:00}.{3:00}' -f $ts.Hours, $ts.Minutes, $ts.Seconds, [int]($ts.Milliseconds / 10) }
+        function Tempo($s) { $ts = [TimeSpan]::FromSeconds((NoFinal $s)); '{0}:{1:00}:{2:00}.{3:00}' -f $ts.Hours, $ts.Minutes, $ts.Seconds, [int]($ts.Milliseconds / 10) }
         $ass = @('[Script Info]', 'ScriptType: v4.00+', 'PlayResX: 1920', 'PlayResY: 1080', '',
             '[V4+ Styles]',
             'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
@@ -316,20 +328,25 @@ finally {
         }
         [IO.File]::WriteAllText((Join-Path $pastaVideo 'legendas.ass'), ($ass -join "`r`n"), (New-Object Text.UTF8Encoding $false))
         Anotar 'Juntando as legendas ao vídeo...'
+        $filtroVideo = 'subtitles=legendas.ass'
+        if ($trechosCortados.Count -gt 0) {
+            $partes = $trechosCortados | ForEach-Object { 'between(t\,{0}\,{1})' -f ([string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0:0.000}', $_[0])), ([string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0:0.000}', $_[1])) }
+            $filtroVideo = "select='not(" + ($partes -join '+') + ")',setpts=N/(30*TB)," + $filtroVideo
+        }
         Push-Location $pastaVideo
         # áudio da narração: cada video\audio\fala-NN.wav entra no momento da sua legenda
         $entradas = @('-i', 'gravacao-bruta.mkv'); $filtros = @(); $rotulos = ''; $k = 0
         foreach ($l in $legendas) {
             $wav = Join-Path $pastaVideo ('audio\fala-{0:00}.wav' -f $l[2])
             if (-not (Test-Path $wav)) { continue }
-            $k++; $ms = [int]($l[0] * 1000)
+            $k++; $ms = [int]((NoFinal $l[0]) * 1000)
             $entradas += @('-i', $wav); $filtros += "[$($k):a]adelay=$($ms):all=1[a$k]"; $rotulos += "[a$k]"
         }
         if ($k -gt 0) {
             $filtro = ($filtros -join ';') + ";$($rotulos)amix=inputs=$($k):normalize=0[audio]"
-            & ffmpeg -y -loglevel error @entradas -filter_complex $filtro -map 0:v -map '[audio]' -vf "subtitles=legendas.ass" -c:v libx264 -preset slow -crf 24 -pix_fmt yuv420p -c:a aac -b:a 160k -movflags +faststart tutorial-organizar-icones.mp4
+            & ffmpeg -y -loglevel error @entradas -filter_complex $filtro -map 0:v -map '[audio]' -vf $filtroVideo -c:v libx264 -preset slow -crf 24 -pix_fmt yuv420p -c:a aac -b:a 160k -movflags +faststart tutorial-organizar-icones.mp4
         } else {
-            & ffmpeg -y -loglevel error -i gravacao-bruta.mkv -vf "subtitles=legendas.ass" -c:v libx264 -preset slow -crf 24 -pix_fmt yuv420p -movflags +faststart tutorial-organizar-icones.mp4
+            & ffmpeg -y -loglevel error -i gravacao-bruta.mkv -vf $filtroVideo -c:v libx264 -preset slow -crf 24 -pix_fmt yuv420p -movflags +faststart tutorial-organizar-icones.mp4
         }
         Pop-Location
         Anotar ('Vídeo final: ' + (Join-Path $pastaVideo 'tutorial-organizar-icones.mp4'))
