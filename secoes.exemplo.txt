@@ -11,18 +11,18 @@
 #   Lugar na tela (números da grade, contando a partir de 1):
 #     coluna = 1      coluna da tela onde a seção começa
 #     linha = 1       linha da tela onde fica o título da seção
-#     Para ver os números, clique no atalho "Mostrar grade".
+#     O jeito fácil: botão "Editar seções" do programa, que grava esses números sozinho.
 #
 #   regra = Steam.lnk   qual ícone entra na seção (uma linha por ícone)
 #
 # Regras:
 #   - Use o nome do arquivo do ícone, com a extensão: atalho de programa termina em .lnk,
-#     jogo da Steam em .url. O atalho "Mostrar grade" abre a lista com o nome de todos.
+#     jogo da Steam em .url. Ou arraste o ícone para o painel e use "Gravar posição dos ícones".
 #   - * vale "qualquer coisa": *.url pega todos os jogos da Steam.
 #   - Nome exato ganha de *. Uma seção com "regra = *" recebe tudo o que não tem lugar.
 #   - Dentro da seção, os ícones seguem a ordem das regras, depois a ordem alfabética.
 #
-# Depois de editar, clique no atalho "Arrumar área de trabalho".
+# Depois de editar, clique em "Arrumar agora" no programa.
 
 # Imagem de fundo dos painéis. A instalação guarda aqui uma cópia do seu papel de parede atual.
 # Pode trocar por outra imagem (caminho completo ou nome de um arquivo desta pasta).
@@ -75,7 +75,7 @@ altura = 2
 coluna = 1
 linha = 14
 regra = Arrumar área de trabalho.lnk
-regra = Mostrar grade.lnk
+regra = Organizar ícones.lnk
 regra = *.bat
 regra = *.cmd
 regra = *.ps1

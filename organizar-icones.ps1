@@ -1,19 +1,19 @@
 ﻿<#
-Organizar ícones da área de trabalho em seções.
+Organizar ícones: separa os ícones da área de trabalho em seções, com os títulos desenhados no papel de parede.
 
-  organizar-icones.ps1                 arruma agora (põe cada ícone na sua seção e refaz o papel de parede)
-  organizar-icones.ps1 -Grade          mostra a grade numerada no papel de parede e abre a lista de nomes dos ícones
-  organizar-icones.ps1 -Instalar       cria os atalhos "Arrumar área de trabalho" e "Mostrar grade" e liga na inicialização
-  organizar-icones.ps1 -Desinstalar    tira os atalhos e a inicialização e volta o papel de parede original
+  Clique com o botão direito neste arquivo -> "Executar com o PowerShell" para abrir o programa.
+  Na primeira vez ele cria na área de trabalho o atalho "Organizar ícones".
+
+  organizar-icones.ps1             abre a janela do programa
+  organizar-icones.ps1 -Arrumar    só arruma, sem abrir janela (atalho "Arrumar área de trabalho")
+  organizar-icones.ps1 -Esperar    arruma depois que a área de trabalho carregar (usado ao iniciar o Windows)
 
 A configuração fica em secoes.txt, na mesma pasta. O que acontece fica em organizar-icones.log.
 Projeto: https://github.com/marinsgabriel1997/organizar-icones
 #>
 param(
-    [switch]$Grade,
-    [switch]$Instalar,
-    [switch]$Desinstalar,
-    [switch]$Esperar    # usado na inicialização: espera a área de trabalho carregar
+    [switch]$Arrumar,
+    [switch]$Esperar
 )
 $ErrorActionPreference = 'Stop'
 $pasta = $PSScriptRoot
@@ -42,6 +42,7 @@ using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using System.Text;
 using System.Threading;
+using System.Windows.Forms;
 using System;
 
 namespace OrganizarIcones
@@ -246,6 +247,143 @@ public static class Programa
     static extern bool SystemParametersInfo(uint acao, uint param, string texto, uint ini);
     public static bool TrocarPapel(string imagem) { return SystemParametersInfo(0x14, 0, imagem, 3); }
 
+    // Faz as janelas do configurador usarem pixels reais da tela, iguais às posições dos ícones.
+    public static void AtivarDpi() { SetProcessDPIAware(); }
+
+    // Nome e posição (em pixels) de cada ícone da área de trabalho, para o configurador.
+    public class IconeNaTela { public string Nome; public int X; public int Y; }
+    public static List<IconeNaTela> IconesNaTela()
+    {
+        var visao = PegarVisaoDaAreaDeTrabalho();
+        var lista = LerIcones(visao);
+        var r = new List<IconeNaTela>();
+        foreach (var i in lista) r.Add(new IconeNaTela { Nome = i.Nome, X = i.X, Y = i.Y });
+        LiberarPidls(lista);
+        return r;
+    }
+
+
+    // ---------------- Ações da janela principal ----------------
+
+    public static string Script;   // caminho do organizar-icones.ps1 (para os atalhos)
+    static string PowerShellExe { get { return Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"); } }
+    static string AtalhoInicio { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup), "Organizar icones da area de trabalho.lnk"); } }
+    static string Desktop { get { return Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory); } }
+
+    [DllImport("kernel32.dll")] static extern IntPtr GetConsoleWindow();
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hwnd, int modo);
+    public static void EsconderConsole() { var h = GetConsoleWindow(); if (h != IntPtr.Zero) ShowWindow(h, 0); }
+
+    // Cria um atalho .lnk que roda o script com os parâmetros dados, sem mostrar janela.
+    public static void CriarAtalho(string caminho, string parametros, string descricao, string icone)
+    {
+        object ws = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
+        object lnk = ws.GetType().InvokeMember("CreateShortcut", System.Reflection.BindingFlags.InvokeMethod, null, ws, new object[] { caminho });
+        Action<string, object> por = (nome, valor) => lnk.GetType().InvokeMember(nome, System.Reflection.BindingFlags.SetProperty, null, lnk, new[] { valor });
+        por("TargetPath", PowerShellExe);
+        por("Arguments", ("-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + Script + "\" " + parametros).Trim());
+        por("WorkingDirectory", Path.GetDirectoryName(Script));
+        por("Description", descricao);
+        por("IconLocation", icone);
+        por("WindowStyle", 7);
+        lnk.GetType().InvokeMember("Save", System.Reflection.BindingFlags.InvokeMethod, null, lnk, null);
+    }
+
+    // Na primeira vez: guarda o papel de parede e a posição dos ícones, para "Voltar como era antes";
+    // cria o atalho do programa na área de trabalho e o secoes.txt a partir do exemplo.
+    public static void PrepararPrimeiroUso(string pasta)
+    {
+        Pasta = pasta;
+        string papel = Path.Combine(pasta, "papel-de-parede-original.jpg");
+        string atual = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"Microsoft\Windows\Themes\TranscodedWallpaper");
+        if (!File.Exists(papel) && File.Exists(atual)) File.Copy(atual, papel);
+
+        string posicoes = Path.Combine(pasta, "posicoes-antes-do-primeiro-uso.txt");
+        if (!File.Exists(posicoes))
+        {
+            var sb = new StringBuilder("# x<TAB>y<TAB>nome: onde cada ícone estava antes do primeiro uso\r\n");
+            foreach (var i in IconesNaTela()) sb.Append(i.X + "\t" + i.Y + "\t" + i.Nome + "\r\n");
+            File.WriteAllText(posicoes, sb.ToString(), new UTF8Encoding(false));
+        }
+
+        string secoes = Path.Combine(pasta, "secoes.txt"), exemplo = Path.Combine(pasta, "secoes.exemplo.txt");
+        if (!File.Exists(secoes) && File.Exists(exemplo)) File.Copy(exemplo, secoes);
+
+        string atalhoPrograma = Path.Combine(Desktop, "Organizar ícones.lnk");
+        if (Script != null && !File.Exists(atalhoPrograma))
+            CriarAtalho(atalhoPrograma, "", "Abre o Organizar ícones", Path.Combine(Environment.SystemDirectory, "imageres.dll") + ",174");
+        // atalhos de versões anteriores: "Mostrar grade" saiu; "Arrumar" agora precisa do -Arrumar
+        string antigo = Path.Combine(Desktop, "Mostrar grade.lnk");
+        if (File.Exists(antigo)) File.Delete(antigo);
+        string arrumar = Path.Combine(Desktop, "Arrumar área de trabalho.lnk");
+        if (Script != null && File.Exists(arrumar))
+            CriarAtalho(arrumar, "-Arrumar", "Organiza os ícones da área de trabalho em seções agora", Path.Combine(Environment.SystemDirectory, "shell32.dll") + ",34");
+    }
+
+    public static string ArrumarAgora(string pasta)
+    {
+        Pasta = pasta;
+        string secoes = Path.Combine(pasta, "secoes.txt");
+        if (!File.Exists(secoes)) return "Ainda não há seções. Clique em \"Editar seções\" para desenhar as primeiras.";
+        Secoes.Aplicar(secoes, false, true);
+        return "Pronto: " + Secoes.UltimoTotal + " ícones arrumados em " + Secoes.UltimasSecoes + " seções."
+            + (Secoes.UltimosSemLugar > 0 ? " " + Secoes.UltimosSemLugar + " ficaram fora (veja o organizar-icones.log)." : "");
+    }
+
+    public static string GravarPosicoes(string pasta) { Pasta = pasta; return Secoes.GravarPosicoes(pasta); }
+
+    public static bool InicioLigado() { return File.Exists(AtalhoInicio); }
+
+    public static string LigarInicio(bool ligar)
+    {
+        if (ligar)
+        {
+            CriarAtalho(AtalhoInicio, "-Esperar", "Organiza os ícones da área de trabalho a cada login", Path.Combine(Environment.SystemDirectory, "imageres.dll") + ",174");
+            return "Ligado: a cada login, os ícones voltam para as suas seções.";
+        }
+        if (File.Exists(AtalhoInicio)) File.Delete(AtalhoInicio);
+        return "Desligado: o Windows não arruma mais os ícones ao iniciar.";
+    }
+
+    public static string VoltarComoEra(string pasta)
+    {
+        Pasta = pasta;
+        LigarInicio(false);
+        string papel = Path.Combine(pasta, "papel-de-parede-original.jpg");
+        if (File.Exists(papel)) TrocarPapel(papel);
+        string posicoes = Path.Combine(pasta, "posicoes-antes-do-primeiro-uso.txt");
+        if (!File.Exists(posicoes)) return "Papel de parede original de volta. Não há posições antigas guardadas.";
+
+        var desejado = new Dictionary<string, PONTO>(StringComparer.OrdinalIgnoreCase);
+        foreach (string linha in File.ReadAllLines(posicoes, Encoding.UTF8))
+        {
+            if (linha.StartsWith("#")) continue;
+            var p = linha.Split(new[] { '\t' }, 3);
+            if (p.Length == 3) desejado[p[2]] = new PONTO { x = int.Parse(p[0]), y = int.Parse(p[1]) };
+        }
+        var visao = PegarVisaoDaAreaDeTrabalho();
+        var lista = LerIcones(visao);
+        var pidls = new List<IntPtr>(); var pontos = new List<PONTO>();
+        foreach (var i in lista) { PONTO alvo; if (desejado.TryGetValue(i.Nome, out alvo)) { pidls.Add(i.Pidl); pontos.Add(alvo); } }
+        for (int passo = 0; passo < 2; passo++)
+        {
+            if (pidls.Count > 0) visao.SelectAndPositionItems((uint)pidls.Count, pidls.ToArray(), pontos.ToArray(), SVSI_POSITIONITEM);
+            Thread.Sleep(100);
+        }
+        LiberarPidls(lista);
+        Log("Voltou como era antes: " + pidls.Count + " ícones e papel de parede original.");
+        return "Pronto: " + pidls.Count + " ícones no lugar de antes, papel de parede original e arranjo ao iniciar desligado.";
+    }
+
+    public static string Resumo(string pasta)
+    {
+        string secoes = Path.Combine(pasta, "secoes.txt");
+        if (!File.Exists(secoes)) return "Comece por \"Editar seções\".";
+        string papel;
+        int n = Secoes.LerConfig(secoes, out papel).Count;
+        return n + " seções configuradas." + (InicioLigado() ? " Arruma sozinho a cada login." : "");
+    }
+
     // Ponto de entrada chamado pelo organizar-icones.ps1.
     // comando: "arrumar" (aplica as seções) ou "grade" (mostra a grade numerada)
     public static int Executar(string pasta, string comando, bool esperar)
@@ -290,7 +428,7 @@ public static class Secoes
     const uint SVSI_POSITIONITEM = 0x80;
     const uint FWF_AUTOARRANGE = 0x1;
 
-    class Secao
+    public class Secao
     {
         public string Nome;
         public int Col = -1, Lin = -1, Larg, Alt;   // em células da grade, a partir de 0; Alt inclui o título
@@ -329,11 +467,11 @@ public static class Secoes
         return n;
     }
 
-    public static int Aplicar(string arquivo, bool esperar, bool comPapel, bool soGrade = false)
+    // Lê o secoes.txt. papelBase volta como está escrito no arquivo (pode ser relativo à pasta).
+    public static List<Secao> LerConfig(string arquivo, out string papelBase)
     {
-        string pasta = Path.GetDirectoryName(Path.GetFullPath(arquivo));
         var secoes = new List<Secao>();
-        string papelBase = null;
+        papelBase = null;
         Secao atual = null;
         int nLinha = 0;
         foreach (string bruta in File.ReadAllLines(arquivo, Encoding.UTF8))
@@ -360,6 +498,47 @@ public static class Secoes
             else if (chave == "regra") atual.Regras.Add(valor);
             else throw new Exception("secoes.txt linha " + nLinha + ": não conheço '" + chave + "' (use largura, altura, coluna, linha ou regra)");
         }
+        return secoes;
+    }
+
+    const string CabecalhoConfig =
+@"# SEÇÕES DA ÁREA DE TRABALHO
+# Este arquivo é gravado pelo Organizar ícones (botão ""Configurar seções""), mas também pode ser editado à mão.
+#
+#   [Nome da seção]   o título que aparece na tela
+#   largura = 5       quantos ícones lado a lado
+#   altura = 2        quantas fileiras de ícones (o título fica em cima, à parte)
+#   coluna = 1        coluna da tela onde a seção começa (contando a partir de 1)
+#   linha = 1         linha da tela onde fica o título da seção
+#   regra = Steam.lnk qual ícone entra na seção. * vale ""qualquer coisa"" (*.url = jogos da Steam).
+#                     Nome exato ganha de *; ""regra = *"" recebe os ícones que não têm lugar.
+";
+
+    // Grava o secoes.txt na mesma forma que LerConfig lê.
+    public static void GravarConfig(string arquivo, string papelBase, List<Secao> secoes)
+    {
+        var sb = new StringBuilder();
+        sb.Append(CabecalhoConfig.Replace("\r\n", "\n").Replace("\n", "\r\n"));
+        sb.AppendLine();
+        if (!string.IsNullOrEmpty(papelBase)) { sb.AppendLine("papel = " + papelBase); sb.AppendLine(); }
+        foreach (var s in secoes)
+        {
+            sb.AppendLine("[" + s.Nome + "]");
+            sb.AppendLine("largura = " + s.Larg);
+            sb.AppendLine("altura = " + (s.Alt - 1));
+            sb.AppendLine("coluna = " + (s.Col + 1));
+            sb.AppendLine("linha = " + (s.Lin + 1));
+            foreach (var r in s.Regras) sb.AppendLine("regra = " + r);
+            sb.AppendLine();
+        }
+        File.WriteAllText(arquivo, sb.ToString(), new UTF8Encoding(false));
+    }
+
+    public static int Aplicar(string arquivo, bool esperar, bool comPapel, bool soGrade = false)
+    {
+        string pasta = Path.GetDirectoryName(Path.GetFullPath(arquivo));
+        string papelBase;
+        var secoes = LerConfig(arquivo, out papelBase);
         if (papelBase != null && !Path.IsPathRooted(papelBase)) papelBase = Path.Combine(pasta, papelBase);
         foreach (var s in secoes)
         {
@@ -459,12 +638,74 @@ public static class Secoes
         try { visao.SelectItem(0, 4 /* SVSI_DESELECTOTHERS */); visao.SelectItem(0, 0); } catch { } // tira a seleção
         Programa.LiberarPidls(icones);
 
+        UltimoTotal = pidls.Count; UltimasSecoes = secoes.Count; UltimosSemLugar = semSecao.Count + naoCouberam.Count;
         Programa.Log("Seções aplicadas: " + pidls.Count + " ícones posicionados."
             + (semSecao.Count > 0 ? " Sem seção (ficaram onde estavam): " + string.Join(", ", semSecao.Select(i => i.Nome)) + "." : "")
             + (naoCouberam.Count > 0 ? " Não couberam: " + string.Join(", ", naoCouberam) + "." : ""));
 
         if (comPapel) GerarPapel(secoes, pasta, papelBase, sx, sy, trab, 0, 0);
         return 0;
+    }
+
+
+    public static int UltimoTotal, UltimasSecoes, UltimosSemLugar;
+
+    // Lê onde cada ícone está agora e grava no secoes.txt a seção de cada um, na ordem em que
+    // a pessoa arrumou (de cima para baixo, da esquerda para a direita). Depois alinha tudo.
+    public static string GravarPosicoes(string pasta)
+    {
+        string arquivo = Path.Combine(pasta, "secoes.txt");
+        if (!File.Exists(arquivo)) return "Ainda não há seções. Clique em \"Editar seções\" primeiro.";
+        string papel;
+        var secoes = LerConfig(arquivo, out papel);
+        var g = MedirGrade();
+        var icones = Programa.IconesNaTela();
+        var naTela = new HashSet<string>(icones.Select(i => i.Nome), StringComparer.OrdinalIgnoreCase);
+
+        var porSecao = new Dictionary<Secao, List<Tuple<int, int, string>>>();
+        foreach (var s in secoes) porSecao[s] = new List<Tuple<int, int, string>>();
+        int dentro = 0, fora = 0;
+        foreach (var i in icones)
+        {
+            int c = (i.X - g.Esq) / g.Sx, l = (i.Y - g.Topo) / g.Sy;
+            var dona = secoes.FirstOrDefault(s => c >= s.Col && c < s.Col + s.Larg && l >= s.Lin && l < s.Lin + s.Alt);
+            if (dona == null) { fora++; continue; }
+            porSecao[dona].Add(Tuple.Create(l, c, i.Nome));
+            dentro++;
+        }
+        foreach (var s in secoes)
+        {
+            var novas = porSecao[s].OrderBy(t => t.Item1).ThenBy(t => t.Item2).Select(t => t.Item3).ToList();
+            // nomes exatos de ícones que não estão na tela agora continuam valendo
+            foreach (var r in s.Regras) if (r.IndexOfAny(new[] { '*', '?' }) < 0 && !naTela.Contains(r) && !novas.Contains(r)) novas.Add(r);
+            // regras com * ficam por último
+            foreach (var r in s.Regras) if (r.IndexOfAny(new[] { '*', '?' }) >= 0) novas.Add(r);
+            s.Regras = novas;
+        }
+        GravarConfig(arquivo, papel, secoes);
+        Aplicar(arquivo, false, true);
+        Programa.Log("Posições gravadas: " + dentro + " ícones dentro das seções, " + fora + " fora.");
+        return "Gravado: " + dentro + " ícones com lugar marcado." + (fora > 0 ? " " + fora + " estavam fora dos painéis e seguem as regras gerais." : "");
+    }
+
+    // Medidas da grade da área de trabalho, para o configurador desenhar por cima dela.
+    public class Grade { public int Esq, Topo, Sx, Sy, Colunas, Linhas; }
+    public static Grade MedirGrade()
+    {
+        var visao = Programa.PegarVisaoDaAreaDeTrabalho();
+        PONTO e = new PONTO(); visao.GetSpacing(ref e);
+        var trab = new Programa.RETANGULO(); SystemParametersInfo(0x30, 0, ref trab, 0);
+        return new Grade { Esq = trab.esq, Topo = trab.topo, Sx = e.x, Sy = e.y,
+            Colunas = (trab.dir - trab.esq) / e.x, Linhas = (trab.baixo - trab.topo) / e.y };
+    }
+
+    // Papel de parede só com a imagem de fundo, sem painéis (o configurador desenha os painéis por cima).
+    public static void PapelLimpo(string pasta, string papelBase)
+    {
+        if (papelBase != null && !Path.IsPathRooted(papelBase)) papelBase = Path.Combine(pasta, papelBase);
+        var g = MedirGrade();
+        var trab = new Programa.RETANGULO { esq = g.Esq, topo = g.Topo };
+        GerarPapel(new List<Secao>(), pasta, papelBase, g.Sx, g.Sy, trab, 0, 0);
     }
 
     // Grade numerada: linhas finas entre as células, números grandes nas bordas
@@ -585,60 +826,561 @@ public static class Secoes
         return p;
     }
 }
+
+// ======================================================================
+// Interface: janela principal e editor de seções em tela cheia
+// ======================================================================
+
+public static class Tema
+{
+    public static readonly Color Fundo = Color.FromArgb(20, 23, 29);
+    public static readonly Color Cartao = Color.FromArgb(30, 35, 44);
+    public static readonly Color CartaoHover = Color.FromArgb(39, 46, 58);
+    public static readonly Color Borda = Color.FromArgb(48, 56, 70);
+    public static readonly Color Texto = Color.FromArgb(234, 238, 244);
+    public static readonly Color TextoFraco = Color.FromArgb(150, 160, 176);
+    public static readonly Color Destaque = Color.FromArgb(92, 141, 255);
+    public static readonly Color DestaqueHover = Color.FromArgb(118, 160, 255);
+    public static readonly Color Perigo = Color.FromArgb(240, 110, 110);
+    public static float Escala = 1f;
+    public static int S(float v) { return (int)Math.Round(v * Escala); }
+
+    static string fonteIcones;
+    public static string FonteIcones
+    {
+        get
+        {
+            if (fonteIcones == null)
+            {
+                fonteIcones = "Segoe MDL2 Assets";
+                using (var f = new InstalledFontCollection())
+                    foreach (var fam in f.Families) if (fam.Name == "Segoe Fluent Icons") { fonteIcones = fam.Name; break; }
+            }
+            return fonteIcones;
+        }
+    }
+
+    public static Font Fonte(float tamanho, bool forte = false)
+    {
+        return new Font(forte ? "Segoe UI Semibold" : "Segoe UI", tamanho * Escala, FontStyle.Regular, GraphicsUnit.Pixel);
+    }
+
+    public static GraphicsPath Arredondado(RectangleF r, float raio)
+    {
+        var p = new GraphicsPath();
+        float d = Math.Min(raio * 2, Math.Min(r.Width, r.Height));
+        p.AddArc(r.X, r.Y, d, d, 180, 90);
+        p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+        p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+        p.CloseFigure();
+        return p;
+    }
+
+    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int valor, int tamanho);
+
+    // Barra de título escura e cantos arredondados do Windows 11 (no Windows 10 só a barra escura).
+    public static void JanelaEscura(Form f)
+    {
+        int sim = 1, redondo = 2;
+        try { DwmSetWindowAttribute(f.Handle, 20, ref sim, 4); } catch { }
+        try { DwmSetWindowAttribute(f.Handle, 33, ref redondo, 4); } catch { }
+    }
+
+    public static void Suave(Graphics g)
+    {
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+    }
+}
+
+// Botão arredondado, com cor de destaque ou discreto.
+public class Botao : Control
+{
+    public bool Principal;
+    bool sobre;
+    public Botao(string texto, bool principal)
+    {
+        Text = texto; Principal = principal;
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
+        Cursor = Cursors.Hand;
+        Font = Tema.Fonte(14, true);
+        Size = new Size(Tema.S(140), Tema.S(38));
+        BackColor = Color.Transparent;
+    }
+    protected override void OnMouseEnter(EventArgs e) { sobre = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { sobre = false; Invalidate(); base.OnMouseLeave(e); }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics; Tema.Suave(g);
+        var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+        Color fundo = Principal ? (sobre ? Tema.DestaqueHover : Tema.Destaque) : (sobre ? Tema.CartaoHover : Tema.Cartao);
+        using (var p = Tema.Arredondado(r, Tema.S(8)))
+        using (var b = new SolidBrush(fundo))
+        using (var borda = new Pen(Principal ? fundo : Tema.Borda))
+        { g.FillPath(b, p); g.DrawPath(borda, p); }
+        TextRenderer.DrawText(g, Text, Font, Rectangle.Round(r), Principal ? Color.White : Tema.Texto,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+    }
+}
+
+// Cartão grande da janela principal: ícone, título, descrição e, se for o caso, um interruptor.
+public class Cartao : Control
+{
+    public string Icone, Titulo, Descricao;
+    public bool TemInterruptor, Ligado;
+    bool sobre;
+    public Cartao(string icone, string titulo, string descricao)
+    {
+        Icone = icone; Titulo = titulo; Descricao = descricao;
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
+        BackColor = Color.Transparent;
+        Cursor = Cursors.Hand;
+    }
+    protected override void OnMouseEnter(EventArgs e) { sobre = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { sobre = false; Invalidate(); base.OnMouseLeave(e); }
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics; Tema.Suave(g);
+        var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+        using (var p = Tema.Arredondado(r, Tema.S(12)))
+        using (var b = new SolidBrush(sobre ? Tema.CartaoHover : Tema.Cartao))
+        using (var borda = new Pen(sobre ? Color.FromArgb(70, 92, 141, 255) : Tema.Borda))
+        { g.FillPath(b, p); g.DrawPath(borda, p); }
+
+        // ícone num quadradinho com a cor de destaque
+        int q = Tema.S(44), m = Tema.S(18);
+        var rq = new RectangleF(m, (Height - q) / 2f, q, q);
+        using (var p = Tema.Arredondado(rq, Tema.S(10)))
+        using (var b = new SolidBrush(Color.FromArgb(40, 92, 141, 255)))
+            g.FillPath(b, p);
+        using (var fi = new Font(Tema.FonteIcones, Tema.S(20), FontStyle.Regular, GraphicsUnit.Pixel))
+            TextRenderer.DrawText(g, Icone, fi, Rectangle.Round(rq), Tema.Destaque, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+
+        int xTexto = m + q + Tema.S(16);
+        int larguraTexto = Width - xTexto - Tema.S(TemInterruptor ? 96 : 56);
+        using (var ft = Tema.Fonte(16, true))
+        using (var fd = Tema.Fonte(13))
+        {
+            int alturaT = ft.Height, alturaD = fd.Height * 2;
+            int y = (Height - alturaT - alturaD - Tema.S(2)) / 2;
+            TextRenderer.DrawText(g, Titulo, ft, new Rectangle(xTexto, y, larguraTexto, alturaT), Tema.Texto, TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
+            TextRenderer.DrawText(g, Descricao, fd, new Rectangle(xTexto, y + alturaT + Tema.S(2), larguraTexto, alturaD), Tema.TextoFraco, TextFormatFlags.Left | TextFormatFlags.WordBreak);
+        }
+
+        if (TemInterruptor)
+        {
+            float w = Tema.S(46), h = Tema.S(24);
+            var ri = new RectangleF(Width - w - Tema.S(22), (Height - h) / 2f, w, h);
+            using (var p = Tema.Arredondado(ri, h / 2))
+            using (var b = new SolidBrush(Ligado ? Tema.Destaque : Color.FromArgb(55, 62, 76)))
+                g.FillPath(b, p);
+            float d = h - Tema.S(6);
+            float x = Ligado ? ri.Right - d - Tema.S(3) : ri.X + Tema.S(3);
+            using (var b = new SolidBrush(Color.White)) g.FillEllipse(b, x, ri.Y + Tema.S(3), d, d);
+        }
+        else
+        {
+            using (var fs = new Font(Tema.FonteIcones, Tema.S(12), FontStyle.Regular, GraphicsUnit.Pixel))
+                TextRenderer.DrawText(g, "\uE76C", fs, new Rectangle(Width - Tema.S(44), 0, Tema.S(24), Height), Tema.TextoFraco, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        }
+    }
+}
+
+// Caixinha escura para digitar o nome de uma seção.
+public class PerguntaNome : Form
+{
+    TextBox caixa;
+    public string Resposta { get { return caixa.Text.Trim(); } }
+    public PerguntaNome(string titulo, string valor)
+    {
+        Text = titulo;
+        FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; MinimizeBox = false; ShowInTaskbar = false;
+        StartPosition = FormStartPosition.CenterScreen; TopMost = true;
+        BackColor = Tema.Fundo; ClientSize = new Size(Tema.S(380), Tema.S(150));
+        var rotulo = new Label { Text = "Nome da seção", ForeColor = Tema.TextoFraco, Font = Tema.Fonte(13), AutoSize = true, Location = new Point(Tema.S(20), Tema.S(18)) };
+        caixa = new TextBox { Text = valor, Font = Tema.Fonte(16), BackColor = Tema.Cartao, ForeColor = Tema.Texto, BorderStyle = BorderStyle.FixedSingle,
+            Location = new Point(Tema.S(20), Tema.S(42)), Width = Tema.S(340) };
+        var ok = new Botao("OK", true) { Location = new Point(Tema.S(240), Tema.S(96)), Size = new Size(Tema.S(120), Tema.S(36)) };
+        var cancelar = new Botao("Cancelar", false) { Location = new Point(Tema.S(110), Tema.S(96)), Size = new Size(Tema.S(120), Tema.S(36)) };
+        ok.Click += (s, e) => { if (Resposta.Length > 0) { DialogResult = DialogResult.OK; Close(); } };
+        cancelar.Click += (s, e) => { DialogResult = DialogResult.Cancel; Close(); };
+        caixa.KeyDown += (s, e) =>
+        {
+            if (e.KeyCode == Keys.Enter && Resposta.Length > 0) { DialogResult = DialogResult.OK; Close(); e.SuppressKeyPress = true; }
+            if (e.KeyCode == Keys.Escape) { DialogResult = DialogResult.Cancel; Close(); }
+        };
+        Controls.AddRange(new Control[] { rotulo, caixa, ok, cancelar });
+        HandleCreated += (s, e) => Tema.JanelaEscura(this);
+        Shown += (s, e) => { caixa.Focus(); caixa.SelectAll(); };
+    }
+}
+
+// Cores do menu do botão direito, no tema escuro.
+public class MenuEscuro : ToolStripProfessionalRenderer
+{
+    public MenuEscuro() : base(new Cores()) { }
+    protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e) { e.TextColor = Tema.Texto; base.OnRenderItemText(e); }
+    class Cores : ProfessionalColorTable
+    {
+        public override Color ToolStripDropDownBackground { get { return Tema.Cartao; } }
+        public override Color ImageMarginGradientBegin { get { return Tema.Cartao; } }
+        public override Color ImageMarginGradientMiddle { get { return Tema.Cartao; } }
+        public override Color ImageMarginGradientEnd { get { return Tema.Cartao; } }
+        public override Color MenuBorder { get { return Tema.Borda; } }
+        public override Color MenuItemBorder { get { return Tema.CartaoHover; } }
+        public override Color MenuItemSelected { get { return Tema.CartaoHover; } }
+        public override Color SeparatorDark { get { return Tema.Borda; } }
+        public override Color CheckBackground { get { return Color.FromArgb(60, 92, 141, 255); } }
+        public override Color CheckSelectedBackground { get { return Color.FromArgb(90, 92, 141, 255); } }
+    }
+}
+
+// Editor em tela cheia: a pessoa desenha as seções por cima da área de trabalho, presas à grade real.
+public class EditorDeSecoes : Form
+{
+    readonly Secoes.Grade grade;
+    readonly List<Secoes.Secao> secoes;
+    Secoes.Secao selecionada;
+    enum Modo { Nada, Criando, Movendo, Redimensionando }
+    Modo modo = Modo.Nada;
+    Point celulaInicio;            // onde o mouse desceu (em células)
+    Rectangle original;            // seção antes de mover/redimensionar (em células)
+    Rectangle criando;             // seção sendo desenhada (em células)
+    Botao salvar, cancelar;
+    Rectangle barra;               // faixa com as instruções, em pixels
+
+    public EditorDeSecoes(Secoes.Grade g, List<Secoes.Secao> atuais)
+    {
+        grade = g;
+        secoes = atuais;
+        FormBorderStyle = FormBorderStyle.None; StartPosition = FormStartPosition.Manual; ShowInTaskbar = false; TopMost = true;
+        Bounds = new Rectangle(g.Esq, g.Topo, g.Colunas * g.Sx, g.Linhas * g.Sy);
+        BackColor = Color.FromArgb(10, 13, 18);
+        Opacity = 0.86;
+        KeyPreview = true;
+        DoubleBuffered = true;
+
+        int lb = Tema.S(900), ab = Tema.S(64);
+        barra = new Rectangle((Width - lb) / 2, Tema.S(16), lb, ab);
+        salvar = new Botao("Salvar seções", true) { Size = new Size(Tema.S(150), Tema.S(40)) };
+        cancelar = new Botao("Cancelar", false) { Size = new Size(Tema.S(110), Tema.S(40)) };
+        salvar.Location = new Point(barra.Right - salvar.Width - Tema.S(12), barra.Y + (ab - salvar.Height) / 2);
+        cancelar.Location = new Point(salvar.Left - cancelar.Width - Tema.S(8), salvar.Top);
+        salvar.Click += (s, e) => { DialogResult = DialogResult.OK; Close(); };
+        cancelar.Click += (s, e) => { DialogResult = DialogResult.Cancel; Close(); };
+        Controls.Add(salvar); Controls.Add(cancelar);
+
+        KeyDown += (s, e) =>
+        {
+            if (e.KeyCode == Keys.Escape) { DialogResult = DialogResult.Cancel; Close(); }
+            if (e.KeyCode == Keys.Delete && selecionada != null) { secoes.Remove(selecionada); selecionada = null; Invalidate(); }
+        };
+    }
+
+    Rectangle EmPixels(Rectangle c) { return new Rectangle(c.X * grade.Sx, c.Y * grade.Sy, c.Width * grade.Sx, c.Height * grade.Sy); }
+    static Rectangle Celulas(Secoes.Secao s) { return new Rectangle(s.Col, s.Lin, s.Larg, s.Alt); }
+    Point Celula(Point p)
+    {
+        return new Point(Math.Max(0, Math.Min(grade.Colunas - 1, p.X / grade.Sx)), Math.Max(0, Math.Min(grade.Linhas - 1, p.Y / grade.Sy)));
+    }
+    Rectangle Canto(Secoes.Secao s)
+    {
+        var r = EmPixels(Celulas(s)); int t = Tema.S(22);
+        return new Rectangle(r.Right - t, r.Bottom - t, t, t);
+    }
+    Secoes.Secao SecaoEm(Point p)
+    {
+        for (int i = secoes.Count - 1; i >= 0; i--) if (EmPixels(Celulas(secoes[i])).Contains(p)) return secoes[i];
+        return null;
+    }
+    bool Sobrepoe(Secoes.Secao s)
+    {
+        foreach (var o in secoes) if (o != s && Celulas(o).IntersectsWith(Celulas(s))) return true;
+        return false;
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        if (barra.Contains(e.Location)) return;
+        var s = SecaoEm(e.Location);
+        if (e.Button == MouseButtons.Right) { if (s != null) { selecionada = s; Invalidate(); MostrarMenu(s, e.Location); } return; }
+        if (e.Button != MouseButtons.Left) return;
+        celulaInicio = Celula(e.Location);
+        if (s != null)
+        {
+            selecionada = s; original = Celulas(s);
+            modo = Canto(s).Contains(e.Location) ? Modo.Redimensionando : Modo.Movendo;
+        }
+        else
+        {
+            selecionada = null; modo = Modo.Criando;
+            criando = new Rectangle(celulaInicio.X, celulaInicio.Y, 1, 2);
+        }
+        Invalidate();
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        var c = Celula(e.Location);
+        if (modo == Modo.Nada)
+        {
+            var s = SecaoEm(e.Location);
+            Cursor = s == null ? Cursors.Cross : (Canto(s).Contains(e.Location) ? Cursors.SizeNWSE : Cursors.SizeAll);
+            return;
+        }
+        if (modo == Modo.Criando)
+        {
+            int x0 = Math.Min(celulaInicio.X, c.X), y0 = Math.Min(celulaInicio.Y, c.Y);
+            criando = new Rectangle(x0, y0, Math.Abs(c.X - celulaInicio.X) + 1, Math.Max(2, Math.Abs(c.Y - celulaInicio.Y) + 1));
+            if (criando.Bottom > grade.Linhas) criando.Y = grade.Linhas - criando.Height;
+        }
+        else if (modo == Modo.Movendo)
+        {
+            selecionada.Col = Math.Max(0, Math.Min(grade.Colunas - original.Width, original.X + c.X - celulaInicio.X));
+            selecionada.Lin = Math.Max(0, Math.Min(grade.Linhas - original.Height, original.Y + c.Y - celulaInicio.Y));
+        }
+        else if (modo == Modo.Redimensionando)
+        {
+            selecionada.Larg = Math.Max(1, Math.Min(grade.Colunas - original.X, original.Width + c.X - celulaInicio.X));
+            selecionada.Alt = Math.Max(2, Math.Min(grade.Linhas - original.Y, original.Height + c.Y - celulaInicio.Y));
+        }
+        Invalidate();
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        if (modo == Modo.Criando)
+        {
+            modo = Modo.Nada;
+            var nova = new Secoes.Secao { Col = criando.X, Lin = criando.Y, Larg = criando.Width, Alt = criando.Height };
+            Invalidate();
+            using (var p = new PerguntaNome("Nova seção", ""))
+                if (p.ShowDialog(this) == DialogResult.OK) { nova.Nome = p.Resposta; secoes.Add(nova); selecionada = nova; }
+        }
+        modo = Modo.Nada;
+        Invalidate();
+    }
+
+    protected override void OnMouseDoubleClick(MouseEventArgs e)
+    {
+        base.OnMouseDoubleClick(e);
+        var s = SecaoEm(e.Location);
+        if (s != null) Renomear(s);
+    }
+
+    void Renomear(Secoes.Secao s)
+    {
+        using (var p = new PerguntaNome("Renomear seção", s.Nome))
+            if (p.ShowDialog(this) == DialogResult.OK) { s.Nome = p.Resposta; Invalidate(); }
+    }
+
+    void MostrarMenu(Secoes.Secao s, Point onde)
+    {
+        var menu = new ContextMenuStrip { Renderer = new MenuEscuro(), Font = Tema.Fonte(14), ShowImageMargin = false };
+        menu.Items.Add("Renomear", null, (a, b) => Renomear(s));
+        var novos = new ToolStripMenuItem("Recebe os ícones novos") { Checked = s.Regras.Contains("*") };
+        novos.Click += (a, b) =>
+        {
+            bool marcar = !s.Regras.Contains("*");
+            foreach (var o in secoes) o.Regras.RemoveAll(r => r == "*");
+            if (marcar) s.Regras.Add("*");
+            Invalidate();
+        };
+        menu.Items.Add(novos);
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("Apagar seção", null, (a, b) => { secoes.Remove(s); selecionada = null; Invalidate(); });
+        menu.Show(this, onde);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics; Tema.Suave(g);
+        using (var linha = new Pen(Color.FromArgb(38, 255, 255, 255)))
+        {
+            for (int c = 0; c <= grade.Colunas; c++) g.DrawLine(linha, c * grade.Sx, 0, c * grade.Sx, grade.Linhas * grade.Sy);
+            for (int l = 0; l <= grade.Linhas; l++) g.DrawLine(linha, 0, l * grade.Sy, grade.Colunas * grade.Sx, l * grade.Sy);
+        }
+        foreach (var s in secoes) DesenharSecao(g, Celulas(s), s.Nome, s == selecionada, Sobrepoe(s), s.Regras.Contains("*"));
+        if (modo == Modo.Criando) DesenharSecao(g, criando, "Nova seção", true, false, false);
+        DesenharBarra(g);
+    }
+
+    void DesenharSecao(Graphics g, Rectangle celulas, string nome, bool ativa, bool conflito, bool recebeNovos)
+    {
+        var r = EmPixels(celulas);
+        var rf = new RectangleF(r.X + Tema.S(4), r.Y + Tema.S(4), r.Width - Tema.S(8), r.Height - Tema.S(8));
+        Color cor = conflito ? Tema.Perigo : Tema.Destaque;
+        using (var p = Tema.Arredondado(rf, Tema.S(12)))
+        using (var b = new SolidBrush(Color.FromArgb(ativa ? 90 : 60, cor)))
+        using (var borda = new Pen(Color.FromArgb(ativa ? 255 : 170, cor), Tema.S(ativa ? 3 : 2)))
+        { g.FillPath(b, p); g.DrawPath(borda, p); }
+
+        // células onde vão os ícones
+        using (var ponto = new Pen(Color.FromArgb(55, 255, 255, 255), Tema.S(1.5f)))
+            for (int c = 0; c < celulas.Width; c++)
+                for (int l = 1; l < celulas.Height; l++)
+                {
+                    float cx = r.X + c * grade.Sx + grade.Sx / 2f, cy = r.Y + l * grade.Sy + grade.Sy * 0.42f;
+                    float t = Tema.S(46);
+                    using (var p = Tema.Arredondado(new RectangleF(cx - t / 2, cy - t / 2, t, t), Tema.S(8))) g.DrawPath(ponto, p);
+                }
+
+        using (var ft = Tema.Fonte(22, true))
+        using (var fp = Tema.Fonte(13))
+        {
+            var rt = new Rectangle(r.X + Tema.S(18), r.Y, r.Width - Tema.S(36), grade.Sy);
+            TextRenderer.DrawText(g, nome, ft, rt, Color.White, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+            string info = celulas.Width + " × " + (celulas.Height - 1) + (recebeNovos ? "   ·   recebe os novos" : "");
+            TextRenderer.DrawText(g, info, fp, rt, Color.FromArgb(200, 255, 255, 255), TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
+        }
+        // alça de redimensionar
+        using (var alca = new Pen(Color.FromArgb(220, 255, 255, 255), Tema.S(2)))
+        {
+            int x = r.Right - Tema.S(10), y = r.Bottom - Tema.S(10);
+            g.DrawLine(alca, x - Tema.S(12), y, x, y - Tema.S(12));
+            g.DrawLine(alca, x - Tema.S(6), y, x, y - Tema.S(6));
+        }
+    }
+
+    void DesenharBarra(Graphics g)
+    {
+        using (var p = Tema.Arredondado(barra, Tema.S(14)))
+        using (var b = new SolidBrush(Tema.Fundo))
+        using (var borda = new Pen(Tema.Borda))
+        { g.FillPath(b, p); g.DrawPath(borda, p); }
+        using (var ft = Tema.Fonte(15, true))
+        using (var fd = Tema.Fonte(12.5f))
+        {
+            int x = barra.X + Tema.S(22), w = cancelar.Left - x - Tema.S(12);
+            TextRenderer.DrawText(g, "Clique e arraste num espaço vazio para criar uma seção", ft, new Rectangle(x, barra.Y + Tema.S(10), w, Tema.S(22)), Tema.Texto, TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
+            TextRenderer.DrawText(g, "Arraste para mover · puxe o canto para o tamanho · clique duplo renomeia · botão direito: opções", fd,
+                new Rectangle(x, barra.Y + Tema.S(34), w, Tema.S(20)), Tema.TextoFraco, TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
+        }
+    }
+}
+
+// Janela principal.
+public class JanelaPrincipal : Form
+{
+    readonly string pasta;
+    Cartao inicio;
+    Label status;
+
+    public JanelaPrincipal(string pastaDoProjeto)
+    {
+        pasta = pastaDoProjeto;
+        Text = "Organizar ícones";
+        FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false;
+        StartPosition = FormStartPosition.CenterScreen;
+        BackColor = Tema.Fundo;
+        ClientSize = new Size(Tema.S(560), Tema.S(590));
+        try { Icon = Icon.ExtractAssociatedIcon(Path.Combine(Environment.SystemDirectory, "imageres.dll")); } catch { }
+
+        var titulo = new Label { Text = "Organizar ícones", Font = Tema.Fonte(28, true), ForeColor = Tema.Texto, AutoSize = true, Location = new Point(Tema.S(28), Tema.S(24)), BackColor = Color.Transparent };
+        var sub = new Label { Text = "Sua área de trabalho em seções, do jeito que você desenhar.", Font = Tema.Fonte(14), ForeColor = Tema.TextoFraco, AutoSize = true, Location = new Point(Tema.S(30), Tema.S(66)), BackColor = Color.Transparent };
+        Controls.Add(titulo); Controls.Add(sub);
+
+        int y = Tema.S(108), h = Tema.S(84), gap = Tema.S(12), w = ClientSize.Width - Tema.S(56);
+        var arrumar = NovoCartao("\uE895", "Arrumar agora", "Coloca cada ícone na sua seção e redesenha os painéis no papel de parede.", ref y, h, gap, w);
+        var editar = NovoCartao("\uE70F", "Editar seções", "Desenhe as seções direto na tela, com o mouse.", ref y, h, gap, w);
+        var gravar = NovoCartao("\uE74E", "Gravar posição dos ícones", "Arraste os ícones para dentro dos painéis e grave: cada um passa a ter o seu lugar.", ref y, h, gap, w);
+        inicio = NovoCartao("\uE7E8", "Arrumar ao iniciar o Windows", "A cada login, os ícones voltam para as suas seções.", ref y, h, gap, w);
+        inicio.TemInterruptor = true;
+        inicio.Ligado = Programa.InicioLigado();
+
+        status = new Label { Font = Tema.Fonte(13), ForeColor = Tema.TextoFraco, AutoSize = false, BackColor = Color.Transparent,
+            Location = new Point(Tema.S(30), y + Tema.S(4)), Size = new Size(w, Tema.S(40)) };
+        Controls.Add(status);
+
+        var voltar = new LinkLabel { Text = "Voltar como era antes", Font = Tema.Fonte(13), AutoSize = true, BackColor = Color.Transparent,
+            LinkColor = Tema.TextoFraco, ActiveLinkColor = Tema.Texto, LinkBehavior = LinkBehavior.HoverUnderline,
+            Location = new Point(Tema.S(30), ClientSize.Height - Tema.S(38)) };
+        var abrirPasta = new LinkLabel { Text = "Abrir pasta", Font = Tema.Fonte(13), AutoSize = true, BackColor = Color.Transparent,
+            LinkColor = Tema.TextoFraco, ActiveLinkColor = Tema.Texto, LinkBehavior = LinkBehavior.HoverUnderline };
+        abrirPasta.Location = new Point(ClientSize.Width - Tema.S(30) - TextRenderer.MeasureText("Abrir pasta", abrirPasta.Font).Width, voltar.Top);
+        Controls.Add(voltar); Controls.Add(abrirPasta);
+
+        arrumar.Click += (s, e) => Rodar(() => Programa.ArrumarAgora(pasta));
+        editar.Click += (s, e) => EditarSecoes();
+        gravar.Click += (s, e) => Rodar(() => Programa.GravarPosicoes(pasta));
+        inicio.Click += (s, e) =>
+        {
+            Rodar(() => Programa.LigarInicio(!inicio.Ligado));
+            inicio.Ligado = Programa.InicioLigado(); inicio.Invalidate();
+        };
+        voltar.LinkClicked += (s, e) =>
+        {
+            var r = MessageBox.Show(this, "Os ícones voltam para onde estavam antes do primeiro uso, o papel de parede volta a ser o original e o arranjo ao iniciar o Windows é desligado.\n\nSuas seções continuam guardadas, para usar de novo quando quiser.",
+                "Voltar como era antes", MessageBoxButtons.OKCancel, MessageBoxIcon.Question);
+            if (r == DialogResult.OK) { Rodar(() => Programa.VoltarComoEra(pasta)); inicio.Ligado = Programa.InicioLigado(); inicio.Invalidate(); }
+        };
+        abrirPasta.LinkClicked += (s, e) => { try { System.Diagnostics.Process.Start("explorer.exe", "\"" + pasta + "\""); } catch { } };
+
+        HandleCreated += (s, e) => Tema.JanelaEscura(this);
+        Mostrar(Programa.Resumo(pasta));
+    }
+
+    Cartao NovoCartao(string icone, string titulo, string descricao, ref int y, int h, int gap, int w)
+    {
+        var c = new Cartao(icone, titulo, descricao) { Location = new Point(Tema.S(28), y), Size = new Size(w, h) };
+        Controls.Add(c);
+        y += h + gap;
+        return c;
+    }
+
+    void Mostrar(string texto) { status.Text = texto; status.ForeColor = texto.StartsWith("Erro") ? Tema.Perigo : Tema.TextoFraco; }
+
+    void Rodar(Func<string> acao)
+    {
+        Cursor = Cursors.WaitCursor; Enabled = false;
+        try { Mostrar(acao()); }
+        catch (Exception ex) { Mostrar("Erro: " + ex.Message); Programa.Log("ERRO: " + ex.Message); }
+        finally { Enabled = true; Cursor = Cursors.Default; }
+    }
+
+    void EditarSecoes()
+    {
+        string arquivo = Path.Combine(pasta, "secoes.txt");
+        string papel = "papel-de-parede-original.jpg";
+        var lista = File.Exists(arquivo) ? Secoes.LerConfig(arquivo, out papel) : new List<Secoes.Secao>();
+        var grade = Secoes.MedirGrade();
+        Secoes.PapelLimpo(pasta, papel);
+        Hide();
+        DialogResult r;
+        // minimiza as janelas abertas para o editor ficar por cima da área de trabalho, e depois devolve
+        object shell = null;
+        try { shell = Activator.CreateInstance(Type.GetTypeFromProgID("Shell.Application")); shell.GetType().InvokeMember("MinimizeAll", System.Reflection.BindingFlags.InvokeMethod, null, shell, null); } catch { }
+        System.Threading.Thread.Sleep(400);
+        using (var ed = new EditorDeSecoes(grade, lista)) r = ed.ShowDialog();
+        try { if (shell != null) shell.GetType().InvokeMember("UndoMinimizeALL", System.Reflection.BindingFlags.InvokeMethod, null, shell, null); } catch { }
+        Show(); Activate();
+        if (r == DialogResult.OK)
+        {
+            Secoes.GravarConfig(arquivo, papel, lista);
+            Rodar(() => Programa.ArrumarAgora(pasta) + "\nAgora arraste os ícones para os painéis e clique em \"Gravar posição dos ícones\".");
+        }
+        else Rodar(() => { Programa.ArrumarAgora(pasta); return "Edição cancelada. Nada mudou."; });
+    }
+}
 }
 '@
-Add-Type -TypeDefinition $codigo -ReferencedAssemblies System.Drawing
+Add-Type -TypeDefinition $codigo -ReferencedAssemblies System.Drawing, System.Windows.Forms
+[OrganizarIcones.Programa]::Script = $PSCommandPath
 
-$desktop = [Environment]::GetFolderPath('Desktop')
-$inicializar = [Environment]::GetFolderPath('Startup')
-$atalhoArrumar = Join-Path $desktop 'Arrumar área de trabalho.lnk'
-$atalhoGrade = Join-Path $desktop 'Mostrar grade.lnk'
-$atalhoInicio = Join-Path $inicializar 'Organizar icones da area de trabalho.lnk'
-$papelOriginal = Join-Path $pasta 'papel-de-parede-original.jpg'
-
-function Novo-Atalho([string]$caminho, [string]$parametros, [string]$descricao, [string]$icone) {
-    $ws = New-Object -ComObject WScript.Shell
-    $lnk = $ws.CreateShortcut($caminho)
-    $lnk.TargetPath = $powershell
-    $lnk.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSCommandPath`" $parametros".Trim()
-    $lnk.WorkingDirectory = $pasta
-    $lnk.Description = $descricao
-    $lnk.IconLocation = $icone
-    $lnk.WindowStyle = 7   # minimizado, para não aparecer janela
-    $lnk.Save()
-    Write-Host "Atalho criado: $caminho"
+# Ao iniciar o Windows e no atalho "Arrumar": arruma sem abrir janela.
+if ($Arrumar -or $Esperar) {
+    exit [OrganizarIcones.Programa]::Executar($pasta, 'arrumar', [bool]$Esperar)
 }
 
-if ($Instalar) {
-    $secoes = Join-Path $pasta 'secoes.txt'
-    if (-not (Test-Path $secoes)) {
-        Copy-Item (Join-Path $pasta 'secoes.exemplo.txt') $secoes
-        Write-Host "Configuração criada a partir do exemplo: $secoes"
-    }
-    # guarda uma cópia do papel de parede atual, que vira o fundo dos painéis
-    $atual = Join-Path $env:APPDATA 'Microsoft\Windows\Themes\TranscodedWallpaper'
-    if (-not (Test-Path $papelOriginal) -and (Test-Path $atual)) {
-        Copy-Item $atual $papelOriginal
-        Write-Host "Papel de parede atual guardado: $papelOriginal"
-    }
-    Novo-Atalho $atalhoArrumar '' 'Organiza os ícones da área de trabalho em seções agora' "$env:SystemRoot\System32\shell32.dll,34"
-    Novo-Atalho $atalhoGrade '-Grade' 'Mostra a grade numerada e a lista de nomes, para configurar as seções' "$env:SystemRoot\System32\shell32.dll,22"
-    Novo-Atalho $atalhoInicio '-Esperar' 'Organiza os ícones da área de trabalho a cada login' "$env:SystemRoot\System32\shell32.dll,34"
-    Start-Sleep -Seconds 2   # dá tempo do Explorer mostrar os atalhos novos
-    exit [OrganizarIcones.Programa]::Executar($pasta, 'arrumar', $false)
-}
-
-if ($Desinstalar) {
-    foreach ($a in @($atalhoArrumar, $atalhoGrade, $atalhoInicio)) {
-        if (Test-Path -LiteralPath $a) { Remove-Item -LiteralPath $a; Write-Host "Removido: $a" }
-    }
-    if (Test-Path $papelOriginal) {
-        [void][OrganizarIcones.Programa]::TrocarPapel($papelOriginal)
-        Write-Host "Papel de parede original de volta."
-    }
-    Write-Host "Pronto. Os ícones ficam onde estão; a pasta do projeto pode ser apagada."
-    exit 0
-}
-
-$comando = if ($Grade) { 'grade' } else { 'arrumar' }
-exit [OrganizarIcones.Programa]::Executar($pasta, $comando, [bool]$Esperar)
+# Sem parâmetro: abre a janela do programa (e esconde a janela do PowerShell).
+[OrganizarIcones.Programa]::EsconderConsole()
+[OrganizarIcones.Programa]::AtivarDpi()
+[System.Windows.Forms.Application]::EnableVisualStyles()
+[OrganizarIcones.Tema]::Escala = [System.Drawing.Graphics]::FromHwnd([IntPtr]::Zero).DpiX / 96
+try { [OrganizarIcones.Programa]::PrepararPrimeiroUso($pasta) }
+catch { [OrganizarIcones.Programa]::Log('ERRO no primeiro uso: ' + $_.Exception.Message) }
+[System.Windows.Forms.Application]::Run((New-Object OrganizarIcones.JanelaPrincipal $pasta))

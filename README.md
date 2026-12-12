@@ -24,38 +24,41 @@ Separa os ícones da área de trabalho do Windows em **seções** (Internet, Fer
 ## Instalação
 
 1. **Baixe o projeto** para uma pasta que não vai mudar de lugar (ex.: `C:\organizar-icones`). No GitHub: botão *Code → Download ZIP*, e extraia.
-2. Na pasta, **clique com o botão direito em `organizar-icones.ps1` → *Abrir com* → Windows PowerShell**. Se preferir o terminal:
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File C:\organizar-icones\organizar-icones.ps1 -Instalar
-   ```
+2. Na pasta, **clique com o botão direito em `organizar-icones.ps1` → *Executar com o PowerShell***.
 
-A instalação:
+Abre a janela do programa. Na primeira vez ele:
 
-- cria o `secoes.txt` a partir do exemplo, se ainda não existir;
-- guarda uma cópia do seu papel de parede atual (`papel-de-parede-original.jpg`), que vira o fundo dos painéis;
-- cria na área de trabalho os atalhos **Arrumar área de trabalho** e **Mostrar grade**;
-- cria um atalho na pasta Inicializar do Windows, para arrumar a cada login;
-- arruma a área de trabalho pela primeira vez.
+- cria na área de trabalho o atalho **Organizar ícones**, para abrir o programa depois;
+- guarda uma cópia do seu papel de parede e da posição atual dos ícones (para o **Voltar como era antes**);
+- cria o `secoes.txt` a partir do exemplo.
 
-> O Windows pode bloquear scripts baixados da internet. Os atalhos rodam com `-ExecutionPolicy Bypass`, que libera **só este script, só naquela execução**: não muda nenhuma configuração do Windows. Se o PowerShell reclamar ao rodar à mão, clique com o botão direito no arquivo → *Propriedades* → marque *Desbloquear*.
+> O Windows pode bloquear scripts baixados da internet. Se aparecer um aviso, clique com o botão direito no arquivo → *Propriedades* → marque *Desbloquear*. Os atalhos rodam com `-ExecutionPolicy Bypass`, que libera **só este script, só naquela execução**: não muda nenhuma configuração do Windows.
 
 ---
 
 ## Uso no dia a dia
 
-| Quero… | Faço |
-| --- | --- |
-| Arrumar agora (ícone novo, mudei a configuração) | clico em **Arrumar área de trabalho** |
-| Ver a grade numerada e o nome dos ícones | clico em **Mostrar grade** (abre também a lista de nomes no Bloco de Notas) |
-| Mudar um ícone de seção | copio o nome dele da lista para a seção certa no `secoes.txt` e clico em **Arrumar** |
-| Mudar tamanho ou lugar de uma seção | mudo `largura`, `altura`, `coluna` ou `linha` no `secoes.txt` e clico em **Arrumar** |
-| Ver o que aconteceu no último login | abro o `organizar-icones.log` |
+![Janela do Organizar ícones](docs/janela-principal.png)
 
-O script **não fica vigiando** a área de trabalho. Um atalho criado durante o dia aparece onde o Windows puser e vai para a seção no próximo login, ou quando você clicar em **Arrumar**.
+- **Arrumar agora**: põe cada ícone na sua seção e redesenha os painéis no papel de parede.
+- **Editar seções**: minimiza as janelas e abre o editor em tela cheia, por cima da sua área de trabalho:
+  - clique e arraste num espaço vazio para criar uma seção e digite o nome;
+  - arraste uma seção para mudar de lugar; puxe o canto de baixo à direita para mudar o tamanho;
+  - clique duplo renomeia; com o botão direito dá para apagar ou marcar a seção que **recebe os ícones novos**;
+  - tudo gruda nas células da grade da área de trabalho, então a seção fica exatamente onde os ícones vão ficar.
+- **Gravar posição dos ícones**: depois de editar as seções, arraste os ícones de verdade para dentro dos painéis, na ordem que quiser, e clique aqui. O programa grava em que seção cada ícone fica e alinha tudo.
+- **Arrumar ao iniciar o Windows**: liga ou desliga o arranjo automático a cada login.
+- **Voltar como era antes**: os ícones voltam para onde estavam antes do primeiro uso, o papel de parede volta a ser o original e o arranjo ao iniciar é desligado. Suas seções continuam guardadas.
+
+![Editor de seções em tela cheia](docs/editor-de-secoes.png)
+
+O programa **não fica vigiando** a área de trabalho. Um ícone criado durante o dia vai para a sua seção no próximo login, ou quando você clicar em **Arrumar agora**.
 
 ---
 
 ## Configuração (`secoes.txt`)
+
+O programa grava esse arquivo sozinho. Esta parte é para quem quiser editar à mão.
 
 Cada seção é uma **tabelinha de ícones** com um título em cima. Você diz o tamanho dela e em que lugar da tela ela fica.
 
@@ -101,9 +104,7 @@ São os números da **grade da tela**, contando a partir de 1 no canto de cima �
 - `coluna`: onde a seção começa, da esquerda para a direita;
 - `linha`: onde fica o título da seção. Os ícones começam na linha de baixo.
 
-Para ver os números, clique em **Mostrar grade**. O papel de parede ganha a grade desenhada: números grandes nas bordas e, em cada célula, "coluna, linha" pequeno. Escolha onde quer a seção, anote os números e clique em **Arrumar**, que volta o papel de parede normal.
-
-![Grade numerada no papel de parede](docs/grade-numerada-para-configurar.png)
+O jeito fácil de acertar esses números é o **Editar seções**: você desenha a seção na tela e o programa grava `coluna`, `linha`, `largura` e `altura` sozinho.
 
 Se uma seção sair da tela ou ficar em cima de outra, o `organizar-icones.log` avisa com o nome delas.
 
@@ -111,7 +112,7 @@ Se uma seção sair da tela ou ficar em cima de outra, o `organizar-icones.log` 
 
 Uma linha `regra =` para cada ícone ou grupo de ícones:
 
-- Use o **nome do arquivo** do ícone, com a extensão: atalho de programa termina em `.lnk`, jogo da Steam em `.url`, pasta não tem extensão. O **Mostrar grade** abre a lista com o nome exato de todos os ícones, agrupada pela seção onde cada um está hoje.
+- Use o **nome do arquivo** do ícone, com a extensão: atalho de programa termina em `.lnk`, jogo da Steam em `.url`, pasta não tem extensão. O jeito fácil é não escrever nomes: arraste o ícone para o painel e clique em **Gravar posição dos ícones**.
 - `*` vale "qualquer coisa": `*.url` pega todos os jogos da Steam, `Forza*.lnk` pega todo atalho que começa com "Forza".
 - **Nome exato ganha de `*`**. Entre regras com `*`, vale a primeira seção do arquivo.
 - Uma seção com `regra = *` recebe tudo o que não tem lugar. Essa regra é testada sempre por último.
@@ -147,10 +148,9 @@ A cada login, pelo atalho na pasta Inicializar. Ele espera a área de trabalho c
 ### Comandos
 
 ```powershell
-organizar-icones.ps1                 # arruma agora
-organizar-icones.ps1 -Grade          # mostra a grade numerada e a lista de nomes
-organizar-icones.ps1 -Instalar       # cria os atalhos, liga na inicialização e arruma
-organizar-icones.ps1 -Desinstalar    # tira os atalhos e a inicialização e volta o papel de parede
+organizar-icones.ps1             # abre a janela do programa
+organizar-icones.ps1 -Arrumar    # só arruma, sem abrir janela
+organizar-icones.ps1 -Esperar    # arruma depois que a área de trabalho carregar (usado ao iniciar o Windows)
 ```
 
 ---
@@ -159,9 +159,9 @@ organizar-icones.ps1 -Desinstalar    # tira os atalhos e a inicialização e vol
 
 **Os ícones voltaram a se embaralhar.** Botão direito na área de trabalho → *Exibir* → veja se "Organizar ícones automaticamente" está ligado. O script desliga ao rodar, mas outro programa ou uma troca de resolução pode religar.
 
-**Mudei a resolução ou a escala da tela.** Cabem mais ou menos ícones. Clique em **Mostrar grade**, ajuste `coluna`, `linha`, `largura` e `altura` e clique em **Arrumar**.
+**Mudei a resolução ou a escala da tela.** Cabem mais ou menos ícones. Abra o **Editar seções**, ajuste as seções e salve.
 
-**Um ícone foi para "Outros".** Nenhuma regra casou com o nome dele. Pegue o nome na lista do **Mostrar grade** e ponha numa `regra =` da seção certa.
+**Um ícone foi para "Outros".** Nenhuma regra casou com o nome dele. Arraste o ícone para o painel certo e clique em **Gravar posição dos ícones**.
 
 **Uma seção encheu.** O `organizar-icones.log` lista os ícones que não couberam. Aumente `largura` ou `altura`.
 
@@ -175,8 +175,4 @@ organizar-icones.ps1 -Desinstalar    # tira os atalhos e a inicialização e vol
 
 ## Desinstalar
 
-```powershell
-powershell -ExecutionPolicy Bypass -File C:\organizar-icones\organizar-icones.ps1 -Desinstalar
-```
-
-Tira os atalhos e a inicialização e volta o papel de parede original. Os ícones ficam onde estão. Depois é só apagar a pasta.
+Na janela do programa, clique em **Voltar como era antes**: os ícones voltam para onde estavam, o papel de parede volta a ser o original e o arranjo ao iniciar é desligado. Depois apague o atalho **Organizar ícones** da área de trabalho e a pasta do projeto.

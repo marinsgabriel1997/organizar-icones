@@ -1,4 +1,4 @@
-# Mostra a área de trabalho, tira um print (metade do tamanho) e devolve as janelas.
+﻿# Mostra a área de trabalho, tira um print (metade do tamanho) e devolve as janelas.
 param([string]$saida = "$PSScriptRoot\..\print-area-de-trabalho.png")
 Add-Type -AssemblyName System.Drawing
 Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();'
