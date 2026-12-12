@@ -8,3 +8,4 @@ papel-de-parede-*.jpg
 *.png
 !docs/*.png
 posicoes-*.txt
+vigia.pid

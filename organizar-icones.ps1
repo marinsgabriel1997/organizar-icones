@@ -7,13 +7,15 @@ Organizar ícones: separa os ícones da área de trabalho em seções, com os t�
   organizar-icones.ps1             abre a janela do programa
   organizar-icones.ps1 -Arrumar    só arruma, sem abrir janela (atalho "Arrumar área de trabalho")
   organizar-icones.ps1 -Esperar    arruma depois que a área de trabalho carregar (usado ao iniciar o Windows)
+  organizar-icones.ps1 -Vigiar     fica de olho na área de trabalho e arruma cada ícone novo na hora
 
 A configuração fica em secoes.txt, na mesma pasta. O que acontece fica em organizar-icones.log.
 Projeto: https://github.com/marinsgabriel1997/organizar-icones
 #>
 param(
     [switch]$Arrumar,
-    [switch]$Esperar
+    [switch]$Esperar,
+    [switch]$Vigiar
 )
 $ErrorActionPreference = 'Stop'
 $pasta = $PSScriptRoot
@@ -268,6 +270,7 @@ public static class Programa
     public static string Script;   // caminho do organizar-icones.ps1 (para os atalhos)
     static string PowerShellExe { get { return Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"); } }
     static string AtalhoInicio { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup), "Organizar icones da area de trabalho.lnk"); } }
+    static string AtalhoVigia { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup), "Organizar icones - arrumar icones novos.lnk"); } }
     static string Desktop { get { return Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory); } }
 
     [DllImport("kernel32.dll")] static extern IntPtr GetConsoleWindow();
@@ -345,10 +348,89 @@ public static class Programa
         return "Desligado: o Windows não arruma mais os ícones ao iniciar.";
     }
 
+    // ---------------- Arrumar ícones novos sozinho ----------------
+    // Um PowerShell sem janela fica de olho nas pastas da área de trabalho (a sua e a pública).
+    // Quando aparece um atalho ou arquivo novo, espera 2 segundos sem novidade e arruma.
+
+    public static bool VigiaLigada() { return File.Exists(AtalhoVigia); }
+
+    public static string LigarVigia(bool ligar)
+    {
+        if (ligar)
+        {
+            CriarAtalho(AtalhoVigia, "-Vigiar", "Arruma na hora cada ícone novo da área de trabalho", Path.Combine(Environment.SystemDirectory, "imageres.dll") + ",174");
+            PararVigia();
+            var info = new System.Diagnostics.ProcessStartInfo(PowerShellExe,
+                "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + Script + "\" -Vigiar")
+                { CreateNoWindow = true, UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(Script) };
+            System.Diagnostics.Process.Start(info);
+            return "Ligado: atalho novo na área de trabalho vai na hora para a sua seção.";
+        }
+        if (File.Exists(AtalhoVigia)) File.Delete(AtalhoVigia);
+        PararVigia();
+        return "Desligado: ícones novos só são arrumados ao clicar em \"Arrumar agora\" ou no login.";
+    }
+
+    static string ArquivoPid { get { return Path.Combine(Pasta, "vigia.pid"); } }
+
+    static void PararVigia()
+    {
+        try
+        {
+            if (!File.Exists(ArquivoPid)) return;
+            int pid = int.Parse(File.ReadAllText(ArquivoPid).Trim());
+            var p = System.Diagnostics.Process.GetProcessById(pid);
+            if (p.ProcessName.Equals("powershell", StringComparison.OrdinalIgnoreCase)) { p.Kill(); p.WaitForExit(3000); }
+        }
+        catch { }
+        try { File.Delete(ArquivoPid); } catch { }
+    }
+
+    static Mutex mutexVigia;
+
+    static void Vigiar(string pasta)
+    {
+        bool primeiro;
+        mutexVigia = new Mutex(true, "OrganizarIcones.Vigia", out primeiro);
+        if (!primeiro) { Log("Vigia: já havia outra rodando; esta saiu."); return; }
+        File.WriteAllText(ArquivoPid, System.Diagnostics.Process.GetCurrentProcess().Id.ToString());
+        EsperarAreaDeTrabalho(true);
+
+        object trava = new object();
+        bool pendente = false; DateTime ultimo = DateTime.MinValue;
+        var vigias = new List<FileSystemWatcher>();
+        foreach (var dir in new[] { Desktop, Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory) })
+        {
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) continue;
+            var w = new FileSystemWatcher(dir) { NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName, IncludeSubdirectories = false };
+            FileSystemEventHandler marcar = (s, e) => { lock (trava) { pendente = true; ultimo = DateTime.Now; } };
+            w.Created += marcar;
+            w.Renamed += (s, e) => marcar(s, e);
+            w.EnableRaisingEvents = true;
+            vigias.Add(w);
+        }
+        Log("Vigia ligada: arruma na hora os ícones novos da área de trabalho.");
+        string secoes = Path.Combine(pasta, "secoes.txt");
+        while (true)
+        {
+            Thread.Sleep(1000);
+            bool agora = false;
+            lock (trava) { if (pendente && (DateTime.Now - ultimo).TotalSeconds >= 2) { pendente = false; agora = true; } }
+            if (!agora || !File.Exists(secoes)) continue;
+            try
+            {
+                Secoes.Aplicar(secoes, false, false);
+                Log("Arrumado na hora: apareceu ícone novo (" + Secoes.UltimoTotal + " ícones).");
+            }
+            catch (Exception e) { Log("ERRO na vigia: " + e.Message); }
+        }
+    }
+
     public static string VoltarComoEra(string pasta)
     {
         Pasta = pasta;
         LigarInicio(false);
+        LigarVigia(false);
         string papel = Path.Combine(pasta, "papel-de-parede-original.jpg");
         if (File.Exists(papel)) TrocarPapel(papel);
         string posicoes = Path.Combine(pasta, "posicoes-antes-do-primeiro-uso.txt");
@@ -372,7 +454,7 @@ public static class Programa
         }
         LiberarPidls(lista);
         Log("Voltou como era antes: " + pidls.Count + " ícones e papel de parede original.");
-        return "Pronto: " + pidls.Count + " ícones no lugar de antes, papel de parede original e arranjo ao iniciar desligado.";
+        return "Pronto: " + pidls.Count + " ícones no lugar de antes, papel de parede original e arranjo automático desligado.";
     }
 
     public static string Resumo(string pasta)
@@ -381,7 +463,7 @@ public static class Programa
         if (!File.Exists(secoes)) return "Comece por \"Editar seções\".";
         string papel;
         int n = Secoes.LerConfig(secoes, out papel).Count;
-        return n + " seções configuradas." + (InicioLigado() ? " Arruma sozinho a cada login." : "");
+        return n + " seções configuradas." + (InicioLigado() ? " Arruma sozinho a cada login." : "") + (VigiaLigada() ? " Ícones novos vão na hora para a seção." : "");
     }
 
     // Ponto de entrada chamado pelo organizar-icones.ps1.
@@ -395,6 +477,7 @@ public static class Programa
             try
             {
                 SetProcessDPIAware();
+                if (comando == "vigiar") { Vigiar(pasta); return; }
                 string secoes = Path.Combine(pasta, "secoes.txt");
                 if (!File.Exists(secoes)) throw new Exception("não achei " + secoes);
                 resultado = Secoes.Aplicar(secoes, esperar, true, comando == "grade");
@@ -1267,7 +1350,7 @@ public class EditorDeSecoes : Form
 public class JanelaPrincipal : Form
 {
     readonly string pasta;
-    Cartao inicio;
+    Cartao inicio, vigia;
     Label status;
 
     public JanelaPrincipal(string pastaDoProjeto)
@@ -1277,7 +1360,7 @@ public class JanelaPrincipal : Form
         FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = Tema.Fundo;
-        ClientSize = new Size(Tema.S(560), Tema.S(590));
+        ClientSize = new Size(Tema.S(560), Tema.S(686));
         try { Icon = Icon.ExtractAssociatedIcon(Path.Combine(Environment.SystemDirectory, "imageres.dll")); } catch { }
 
         var titulo = new Label { Text = "Organizar ícones", Font = Tema.Fonte(28, true), ForeColor = Tema.Texto, AutoSize = true, Location = new Point(Tema.S(28), Tema.S(24)), BackColor = Color.Transparent };
@@ -1291,6 +1374,9 @@ public class JanelaPrincipal : Form
         inicio = NovoCartao("\uE7E8", "Arrumar ao iniciar o Windows", "A cada login, os ícones voltam para as suas seções.", ref y, h, gap, w);
         inicio.TemInterruptor = true;
         inicio.Ligado = Programa.InicioLigado();
+        vigia = NovoCartao("\uE945", "Arrumar ícones novos sozinho", "Atalho novo na área de trabalho vai na hora para a seção dele, sem reiniciar.", ref y, h, gap, w);
+        vigia.TemInterruptor = true;
+        vigia.Ligado = Programa.VigiaLigada();
 
         status = new Label { Font = Tema.Fonte(13), ForeColor = Tema.TextoFraco, AutoSize = false, BackColor = Color.Transparent,
             Location = new Point(Tema.S(30), y + Tema.S(4)), Size = new Size(w, Tema.S(40)) };
@@ -1312,11 +1398,16 @@ public class JanelaPrincipal : Form
             Rodar(() => Programa.LigarInicio(!inicio.Ligado));
             inicio.Ligado = Programa.InicioLigado(); inicio.Invalidate();
         };
+        vigia.Click += (s, e) =>
+        {
+            Rodar(() => Programa.LigarVigia(!vigia.Ligado));
+            vigia.Ligado = Programa.VigiaLigada(); vigia.Invalidate();
+        };
         voltar.LinkClicked += (s, e) =>
         {
-            var r = MessageBox.Show(this, "Os ícones voltam para onde estavam antes do primeiro uso, o papel de parede volta a ser o original e o arranjo ao iniciar o Windows é desligado.\n\nSuas seções continuam guardadas, para usar de novo quando quiser.",
+            var r = MessageBox.Show(this, "Os ícones voltam para onde estavam antes do primeiro uso, o papel de parede volta a ser o original e o arranjo automático (ao iniciar e de ícones novos) é desligado.\n\nSuas seções continuam guardadas, para usar de novo quando quiser.",
                 "Voltar como era antes", MessageBoxButtons.OKCancel, MessageBoxIcon.Question);
-            if (r == DialogResult.OK) { Rodar(() => Programa.VoltarComoEra(pasta)); inicio.Ligado = Programa.InicioLigado(); inicio.Invalidate(); }
+            if (r == DialogResult.OK) { Rodar(() => Programa.VoltarComoEra(pasta)); inicio.Ligado = Programa.InicioLigado(); inicio.Invalidate(); vigia.Ligado = Programa.VigiaLigada(); vigia.Invalidate(); }
         };
         abrirPasta.LinkClicked += (s, e) => { try { System.Diagnostics.Process.Start("explorer.exe", "\"" + pasta + "\""); } catch { } };
 
@@ -1372,6 +1463,10 @@ Add-Type -TypeDefinition $codigo -ReferencedAssemblies System.Drawing, System.Wi
 [OrganizarIcones.Programa]::Script = $PSCommandPath
 
 # Ao iniciar o Windows e no atalho "Arrumar": arruma sem abrir janela.
+# Arrumar ícones novos sozinho: fica rodando escondido, de olho na área de trabalho.
+if ($Vigiar) {
+    exit [OrganizarIcones.Programa]::Executar($pasta, 'vigiar', $false)
+}
 if ($Arrumar -or $Esperar) {
     exit [OrganizarIcones.Programa]::Executar($pasta, 'arrumar', [bool]$Esperar)
 }

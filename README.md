@@ -48,7 +48,8 @@ Abre a janela do programa. Na primeira vez ele:
   - tudo gruda nas células da grade da área de trabalho, então a seção fica exatamente onde os ícones vão ficar.
 - **Gravar posição dos ícones**: depois de editar as seções, arraste os ícones de verdade para dentro dos painéis, na ordem que quiser, e clique aqui. O programa grava em que seção cada ícone fica e alinha tudo.
 - **Arrumar ao iniciar o Windows**: liga ou desliga o arranjo automático a cada login.
-- **Voltar como era antes**: os ícones voltam para onde estavam antes do primeiro uso, o papel de parede volta a ser o original e o arranjo ao iniciar é desligado. Suas seções continuam guardadas.
+- **Arrumar ícones novos sozinho**: com ele ligado, atalho novo que cai na área de trabalho (de um programa instalado, de um download) vai na hora para a seção dele, uns 2 segundos depois, sem reiniciar. Fica rodando escondido, sem janela, e volta sozinho a cada login.
+- **Voltar como era antes**: os ícones voltam para onde estavam antes do primeiro uso, o papel de parede volta a ser o original e o arranjo automático (ao iniciar e de ícones novos) é desligado. Suas seções continuam guardadas.
 
 ![Editor de seções em tela cheia](docs/editor-de-secoes.png)
 
@@ -145,12 +146,15 @@ Os painéis com título são desenhados **dentro da imagem do papel de parede**.
 
 A cada login, pelo atalho na pasta Inicializar. Ele espera a área de trabalho carregar, posiciona os ícones e refaz o papel de parede. E sempre que você clica em **Arrumar área de trabalho**.
 
+Com **Arrumar ícones novos sozinho** ligado, um PowerShell sem janela fica de olho nas pastas da área de trabalho (a sua e a pública). Quando aparece um arquivo ou atalho novo, ele espera 2 segundos sem novidade e arruma os ícones, sem redesenhar o papel de parede. Ele é ligado por um segundo atalho na pasta Inicializar (`Organizar icones - arrumar icones novos.lnk`) e anota o número do processo em `vigia.pid`, para o programa conseguir desligá-lo.
+
 ### Comandos
 
 ```powershell
 organizar-icones.ps1             # abre a janela do programa
 organizar-icones.ps1 -Arrumar    # só arruma, sem abrir janela
 organizar-icones.ps1 -Esperar    # arruma depois que a área de trabalho carregar (usado ao iniciar o Windows)
+organizar-icones.ps1 -Vigiar     # fica rodando e arruma cada ícone novo na hora
 ```
 
 ---
@@ -175,4 +179,4 @@ organizar-icones.ps1 -Esperar    # arruma depois que a área de trabalho carrega
 
 ## Desinstalar
 
-Na janela do programa, clique em **Voltar como era antes**: os ícones voltam para onde estavam, o papel de parede volta a ser o original e o arranjo ao iniciar é desligado. Depois apague o atalho **Organizar ícones** da área de trabalho e a pasta do projeto.
+Na janela do programa, clique em **Voltar como era antes**: os ícones voltam para onde estavam, o papel de parede volta a ser o original e o arranjo automático é desligado. Depois apague o atalho **Organizar ícones** da área de trabalho e a pasta do projeto.
