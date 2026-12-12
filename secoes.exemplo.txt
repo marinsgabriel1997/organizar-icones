@@ -1,43 +1,83 @@
-# Seções da área de trabalho (exemplo: copie para secoes.txt e ajuste)
-# Veja o tamanho da grade da sua tela com: icones.exe info
-# Numa tela 4K a 125%, a grade tem 40 colunas (0 a 39) x 17 linhas (0 a 16).
-# area = coluna linha largura altura   (a 1ª linha da área é a do título)
-# regra = nome do arquivo, exato ou com * (qualquer coisa) e ? (um caractere)
-# Nome exato ganha de curinga; entre curingas vale a primeira seção do arquivo.
-# Depois de editar: rode aplicar-secoes.bat
+# SEÇÕES DA ÁREA DE TRABALHO
+#
+# Cada seção é uma tabelinha de ícones com um título em cima.
+#
+#   [Nome da seção]   o título que aparece na tela
+#
+#   Tamanho da seção (em ícones):
+#     largura = 5     quantos ícones lado a lado
+#     altura = 2      quantas fileiras de ícones (o título fica em cima, à parte)
+#
+#   Lugar na tela (números da grade, contando a partir de 1):
+#     coluna = 1      coluna da tela onde a seção começa
+#     linha = 1       linha da tela onde fica o título da seção
+#     Para ver os números, clique no atalho "Mostrar grade".
+#
+#   regra = Steam.lnk   qual ícone entra na seção (uma linha por ícone)
+#
+# Regras:
+#   - Use o nome do arquivo do ícone, com a extensão: atalho de programa termina em .lnk,
+#     jogo da Steam em .url. O atalho "Mostrar grade" abre a lista com o nome de todos.
+#   - * vale "qualquer coisa": *.url pega todos os jogos da Steam.
+#   - Nome exato ganha de *. Uma seção com "regra = *" recebe tudo o que não tem lugar.
+#   - Dentro da seção, os ícones seguem a ordem das regras, depois a ordem alfabética.
+#
+# Depois de editar, clique no atalho "Arrumar área de trabalho".
 
-# Imagem de fundo (opcional; sem ela o fundo é um degradê escuro)
-# papel = C:\Users\voce\Pictures\fundo.jpg
+# Imagem de fundo dos painéis. A instalação guarda aqui uma cópia do seu papel de parede atual.
+# Pode trocar por outra imagem (caminho completo ou nome de um arquivo desta pasta).
+papel = papel-de-parede-original.jpg
 
 [Internet]
-area = 0 0 5 3
+largura = 5
+altura = 2
+coluna = 1
+linha = 1
 regra = Google Chrome.lnk
 regra = Firefox.lnk
 regra = Microsoft Edge.lnk
 
-[Ferramentas]
-area = 0 3 5 5
-regra = Visual Studio Code.lnk
-regra = VLC media player.lnk
-
 [Lojas de jogos]
-area = 5 0 5 3
+largura = 5
+altura = 2
+coluna = 6
+linha = 1
 regra = Steam.lnk
 regra = Epic Games Launcher.lnk
 
+[Ferramentas]
+largura = 5
+altura = 4
+coluna = 1
+linha = 4
+regra = Visual Studio Code.lnk
+regra = VLC media player.lnk
+
 [Jogos]
-area = 5 3 5 8
+largura = 5
+altura = 6
+coluna = 6
+linha = 4
+
 regra = *.url
 
+# Pega o que sobrou (arquivos soltos, pastas, atalhos novos)
+[Outros]
+largura = 10
+altura = 2
+coluna = 1
+linha = 11
+regra = *
+
 [Scripts]
-area = 0 14 10 3
+largura = 10
+altura = 2
+coluna = 1
+linha = 14
+regra = Arrumar área de trabalho.lnk
+regra = Mostrar grade.lnk
 regra = *.bat
 regra = *.cmd
 regra = *.ps1
 regra = *.py
 regra = *.reg
-
-# Pega o que sobrou (arquivos soltos, pastas, atalhos novos)
-[Outros]
-area = 0 11 10 3
-regra = *
