@@ -155,7 +155,7 @@ Depois de editar, rode `aplicar-secoes.bat` para ver o resultado.
 
 | Quero… | Faço |
 | --- | --- |
-| Arrumar agora (ícone novo, mudei o `secoes.txt`) | `aplicar-secoes.bat` |
+| Arrumar agora (ícone novo, mudei o `secoes.txt`) | atalho "Arrumar área de trabalho" (criado por `criar-atalho-arrumar.ps1`) ou `aplicar-secoes.bat` |
 | Pôr um atalho em outra seção | edito a `regra =` no `secoes.txt` e rodo `aplicar-secoes.bat` |
 | Mudar o tamanho ou o lugar de uma seção | edito a `area =` e rodo `aplicar-secoes.bat` |
 | Trocar a imagem de fundo | mudo `papel =` e rodo `aplicar-secoes.bat` |
@@ -206,6 +206,7 @@ icones.exe restaurar <layout.txt> [--esperar]
 | `aplicar-secoes.bat` | aplica as seções agora |
 | `salvar-layout.bat` / `restaurar-layout.bat` | modo layout livre |
 | `instalar-na-inicializacao.ps1` | cria o atalho na pasta Inicializar |
+| `criar-atalho-arrumar.ps1` | cria na área de trabalho o atalho "Arrumar área de trabalho", que aplica as seções na hora, sem abrir janela |
 | `ferramentas\print-da-area-de-trabalho.ps1` | mostra a área de trabalho por um instante e tira um print (para conferir) |
 | `ferramentas\alvos-dos-atalhos.ps1` | mostra para onde aponta cada atalho (útil para achar atalhos de scripts) |
 
